@@ -1,0 +1,38 @@
+// NHL15.exe resources (#317): window/taskbar icon + manifest.
+#include <windows.h>
+
+// ID 1 is what the D3D12 window class loads (rsx_d3d12_backend.c create_window).
+1 ICON "app.ico"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+// #327: version info. Unsigned exes with none score as more suspicious in AV
+// heuristics (issue #6). Bump with each release.
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     1,0,0,0
+ PRODUCTVERSION  1,0,0,0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "NHL 15 native port project"
+            VALUE "FileDescription",  "NHL 15 Native - PS3 static recompilation runtime"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "NHL15"
+            VALUE "OriginalFilename", "NHL15.exe"
+            VALUE "ProductName",      "NHL 15 Native"
+            VALUE "ProductVersion",   "1.0.0"
+            VALUE "Comments",         "Fan-made recompilation. Contains no game data; requires your own copy of the game."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
