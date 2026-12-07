@@ -41,7 +41,9 @@ const char* const kDefaults[][2] = {
     { "GCM_SEMA_ACQUIRE", "1" }, { "GCM_NO_AUTOMAP", "1" }, { "GCM_TITLE_RECYCLE", "0" },
     { "SPU_MICROSTEP", "0" }, { "SPU_RESIDENT_REJOIN", "1" }, { "SPU_POLL_LSA", "3EE00" },
     { "GCM_REF_IMMEDIATE", "1" }, { "GCM_PARK_GRACE_MS", "10000" },
-    // [NHL 15] PS3_TICK_LR / PS3_TICK_TID removed: 0077363C is a Legacy 1.01 address
+    // [#365] NHL 15's main-loop cellSysutilCheckCallback call site (Legacy 1.01: 0077363C). Without it
+    // g_game_ticks stayed 0: the #340 flip gate and #350 frame lock ran blind ([HZ] "game 0").
+    { "PS3_TICK_LR", "00777F8C" }, { "PS3_TICK_TID", "1" },
     { "VP_NOFIXPROJ", "1" },
     { "NHL_SPU_PRIO", "auto" }, { "NHL_SPU_CORES", "auto" },   // #258: on for >= 8 cores + SMT
     { "NHL_FULLSCREEN", "1" }, { "NHL_VRR", "1" },

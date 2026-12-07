@@ -851,6 +851,33 @@ extern "C" void ppu_resv_register(ppu_context* c)
  * while calling out every pass. Reading a pinned lr as "no calls since
  * entry" narrowed a search to the wrong loop once already. lr names the
  * last DIRECT call site and nothing more. */
+static uint32_t ppu_code_hi(void);
+static bool ppu_dump_readable(uint32_t ea, uint32_t n);
+/* [#365] The back-chain callers of a guest thread, one line. lr alone is whatever the
+ * thread last called (often a logger or a lock), not where it is waiting. */
+static void ppu_guest_chain_line(ppu_context* c)
+{
+    if (!vm_base) return;
+    char bc[700]; int bp = snprintf(bc, sizeof bc, "[WATCHDOG]     chain tid %u:", (unsigned)c->thread_id);
+    uint32_t f = (uint32_t)c->gpr[1];
+    for (int d = 0; d < 16 && bp < 640; d++) {
+        if (!ppu_dump_readable(f, 8)) break;
+        uint32_t t; memcpy(&t, vm_base + f + 4, 4);
+        uint32_t prev = __builtin_bswap32(t);
+        if (prev <= f || !ppu_dump_readable(prev + 0x14, 4)) break;
+        memcpy(&t, vm_base + prev + 0x14, 4);
+        uint32_t ra = __builtin_bswap32(t);
+        if (ra >= 0x10000 && ra < ppu_code_hi()) {
+            uint32_t bg = 0;
+            for (uint64_t k = 0; k < function_table_count; k++) {
+                uint32_t aa = function_table[k].addr; if (aa <= ra && aa > bg) bg = aa; }
+            bp += snprintf(bc + bp, sizeof(bc) - bp, bg ? " func_%08X+0x%X" : " 0x%08X%.0u", bg ? bg : ra, ra - bg);
+        }
+        f = prev;
+    }
+    fprintf(stderr, "%s\n", bc);
+}
+
 extern "C" void ppu_report_guest_lrs(void)
 {
     long n = g_resv_ctx_n; if (n > PPU_RESV_MAX) n = PPU_RESV_MAX;
@@ -860,6 +887,7 @@ extern "C" void ppu_report_guest_lrs(void)
         fprintf(stderr, "[WATCHDOG]   guest-tid %-3u lr=0x%08X  r3=0x%08X sp=0x%08X\n",
                 (unsigned)c->thread_id, (uint32_t)c->lr,
                 (uint32_t)c->gpr[3], (uint32_t)c->gpr[1]);
+        ppu_guest_chain_line(c);   /* #365 */
         /* With BCTRL_RING armed, follow it with that thread's recent INDIRECT
          * targets. lr cannot see those (bctrl does not write it), so for a
          * thread looping on a vtable call the ring is the only record of where

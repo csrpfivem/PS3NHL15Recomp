@@ -977,3 +977,46 @@ User chose the full group build (not the Norway-group hack).
 - Version info 0.1.0 -> 1.0.0 (nhl/port/app.rc, nhl/launcher/launcher.rc); NHL15.exe = the #363 PGO build relinked (nhl15_363.profdata).
 - Release folder dist\NHL 15 Native (layout as NHL Legacy 1.0.5's zip): NHL15.exe, NHLLauncher.exe, README.txt (NHL 15 version), SDL3.dll, VC++ runtime DLLs, ffmpeg\, tools\ealayer3\, licenses\ (nhl-15-native-MIT.txt). Zip: dist\NHL-15-Native_v1.0.0.zip, entries with '/' separators.
 - GitHub folder github\PS3NHL15Recomp: the port tree minus .gitignore'd files and Legacy's release296.profdata. README.md and BUILDING.md were rewritten for NHL 15 (code end 0x1ab62b4, t32_patch_nhl15.json, nhl15_*hooks.py, the ppu_recomp_019 ice-ads hand edit).
+
+## #364 Wine HLSL: CalculateLevelOfDetail replaced (libs/video/rsx_d3d12_backend.c)
+- Under Wine (wine_get_version in ntdll), vkd3d-shader's HLSL compiler has no Texture2D.CalculateLevelOfDetail(Unclamped) (E5005): every #240 / #245 shader failed and the Deck drew a full-screen blue frame. The LOD is computed from ddx/ddy of the texel coordinate instead ([WINE-LOD]). Since #367 this only applies when Wine's own compiler is in use.
+
+## #365 Deck tests and fixes (rsx_d3d12_backend.c, nhl/port/nhl_config.cpp)
+- #364's replacement uses the float form of GetDimensions (the uint form was wrong under vkd3d-shader). That did not bring back the Deck's jersey names (see #367).
+- PS3_TICK_LR = 00777F8C / PS3_TICK_TID = 1 built in as defaults (tick fix).
+- Test knobs: NHL_TEST_STALL, NHL_TEST_FXC_MS=<vs>[:<ps>] (adds that much time to each real compile).
+
+## #366 Diagnostics and the quit dialog (rsx_d3d12_backend.c, rsx_commands.c, rsx_win32_close.h; icon)
+- [FPNULL] 5 s summary: draws that got a NULL fragment PSO, with the line / key that returned NULL (FP_RET_NULL). TEXUSE prints null= and the key that was tried.
+- NHL_TEST_SLOW=<ms>[:<after s>] sleeps every frame ([TESTSLOW]).
+- NHL_FPWATCH=<lo>-<hi>: bind / draw counts of guest fragment programs in that address range every 5 s ([FPWATCH], rsx_fpwatch_note in rsx_commands.c).
+- Quit confirmation (user: "no popup ... i have to task manager close it"): the threaded MessageBox has no owner and is MB_TOPMOST, so it can no longer open behind the fullscreen game after disabling it. A second close request brings the open dialog to the front (EnumThreadWindows -> SetWindowPos TOPMOST + SetForegroundWindow). AllowSetForegroundWindow(ASFW_ANY) runs first. User confirmed "exit is fixed". Legacy still needs this port.
+- New app icon for NHL15.exe and NHLLauncher.exe (nhl/port/app.ico, nhl/launcher/app.ico: 10 sizes, 16-256 px, PNG-compressed).
+
+## #367 Steam Deck: Microsoft's HLSL compiler, shipped beside the exe (libs/video/rsx_d3dcompiler_load.h, rsx_d3d12_backend.c, rsx_live_draw.c)
+- Bug: on the Deck the jersey-back names and numbers never showed (helmet numbers did). The PC showed them under every Deck setting:
+  - Tested on the PC: No crowd, the Deck's pacing (60 Hz, flip every 2, flip on tick), msaa 0, aniso 1, scale 1, Fast player geometry, AVX2 SPU, 8 threads.
+  - The two installs are byte-identical (3922 files).
+- Cause: Proton's d3dcompiler_47 is Wine's builtin, which compiles HLSL with vkd3d-shader 2.2, and it gets the jersey glyph shaders wrong.
+  - Proof: user test with WINEDLLOVERRIDES="d3dcompiler_47=n", Microsoft's DLL beside the exe and the shader cache moved aside: "number show".
+  - Its fxc_cache.bin records carry "HLSL Shader Compiler 10.1"; every earlier Deck cache carries "vkd3d-shader 2.2".
+- Fix: rsx_d3dcompiler_load.h routes D3DCompile / D3DCreateBlob through nhl_d3dcompiler_47.dll, loaded by full path from the exe's folder.
+  - The DLL is the Windows SDK's Redist\D3D\x64\d3dcompiler_47.dll 10.0.26100.7705, unmodified, MD5 19E527A3...
+  - Wine has no builtin by that name, so Proton always loads the real one; no launch option is needed.
+  - Missing DLL or NHL_D3DCOMPILER=system: the linked import, as before. Logs "[D3DC] HLSL compiler: ...".
+- Microsoft's compiler under Wine caches into shadercache/fxc_cache_ms.bin. The cache key is the HLSL text, so an existing Deck fxc_cache.bin (vkd3d output) must not be reused. pso_lib.bin is keyed by bytecode and needs nothing.
+- #364 / #365's HLSL rewrite only runs with Wine's own compiler. With the bundled DLL the Deck compiles exactly the Windows HLSL.
+- Deck test (game_20261207_160431, launch option removed, old vkd3d fxc_cache.bin left in place):
+  - Log: "[D3DC] HLSL compiler: nhl_d3dcompiler_47.dll (Microsoft), under Wine", fxc_cache_ms.bin loaded, 0 [WINE-LOD].
+  - USER: "names work".
+- Release: dist\NHL 15 Native gets nhl_d3dcompiler_47.dll, plus a README credit (Windows SDK license terms). nhl\build has a copy for testing.
+- Also in this round: last night's NO_CROWD experiment (cut moved inside func_015973D8) was reverted. ppu_recomp_209.cpp is back to its pre-#367 copy, and No crowd behaves as in #359.
+
+## Release 1.0.0 rebuilt (2026-12-07, not yet published, so the version stays 1.0.0)
+- dist\NHL 15 Native:
+  - NHL15.exe: the #367 PGO build (nhl15_363.profdata), MD5 AD45B308..., with #366's quit dialog and #367's compiler loader.
+  - NHLLauncher.exe: the new icon, MD5 3205E126...
+  - + nhl_d3dcompiler_47.dll (#367).
+  - README.txt: the Steam Deck line now gives the tested setup (Proton Experimental, Low-end preset, no launch options, keep the DLL) and a credit for the DLL.
+- dist\NHL-15-Native_v1.0.0.zip rebuilt: 25 entries under "NHL 15 Native/", 181,565,769 bytes, entry sizes checked against the folder.
+- BUILDING.md lists nhl_d3dcompiler_47.dll among the files beside the exe.

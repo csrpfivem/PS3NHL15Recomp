@@ -708,6 +708,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
         state->shader_program = data;
         state->fragment_program_addr = data & ~0x3u;
         { extern void gcm_evring_add(char, uint32_t, uint32_t, uint32_t); gcm_evring_add('P', data, 0, 0); }   /* #170 */
+        { extern void rsx_fpwatch_note(int, uint32_t); rsx_fpwatch_note(0, data); }   /* #366 */
         state->shader_dirty = 1;
         return 0;
     }
@@ -871,6 +872,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
     /* Draw */
     if (method == NV4097_SET_BEGIN_END) {
         if (data != 0) {
+            { extern void rsx_fpwatch_note(int, uint32_t); rsx_fpwatch_note(1, state->shader_program); }   /* #366 */
             state->primitive_type = data;
             state->in_begin_end = 1;
             state->begin_epoch++;
@@ -1083,4 +1085,52 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
     }
 
     return methods_processed;
+}
+
+/* [NHL local patch #366] NHL_FPWATCH=<lo>-<hi> (hex SET_SHADER_PROGRAM values, low location bits
+ * included): every 5 s, how often the game bound each fragment program in that range and how many
+ * draws it began with one bound -- counted here in the command decoder, before any renderer
+ * filtering. Steam Deck jersey names: NHL 15's name/number programs sit at 0x0F397201 /
+ * 0x0F397E81 / 0x0F398801 on the PC; "never drawn on the Deck" must be told apart from "never
+ * sent". First 120 reports; a report with no hits is printed too (the first 6). */
+#ifdef _WIN32
+#include <windows.h>
+#endif
+void rsx_fpwatch_note(int is_draw, uint32_t fp)
+{
+    enum { FW = 16 };
+    static int on = -1, reps = 0, empty_reps = 0, n = 0;
+    static uint32_t lo, hi, t0;
+    static struct { uint32_t fp, sets, draws; } t[FW];
+    if (on < 0) {
+        const char* e = getenv("NHL_FPWATCH");
+        on = 0;
+        if (e && *e) {
+            char* end; lo = (uint32_t)strtoul(e, &end, 16);
+            hi = (*end == '-') ? (uint32_t)strtoul(end + 1, NULL, 16) : lo;
+            on = 1;
+            fprintf(stderr, "[FPWATCH] watching SET_SHADER_PROGRAM 0x%08X..0x%08X%c", lo, hi, 10);
+        }
+    }
+    if (!on) return;
+#ifdef _WIN32
+    const uint32_t now = (uint32_t)GetTickCount64();
+#else
+    const uint32_t now = 0;
+#endif
+    if (!t0) t0 = now;
+    if (fp >= lo && fp <= hi) {
+        int i = 0; for (; i < n; i++) if (t[i].fp == fp) break;
+        if (i == n && n < FW) { t[n].fp = fp; t[n].sets = t[n].draws = 0; n++; }
+        if (i < n) { if (is_draw) t[i].draws++; else t[i].sets++; }
+    }
+    if (now - t0 >= 5000u) {
+        if (reps < 120 && (n || empty_reps < 6)) {
+            reps++; if (!n) empty_reps++;
+            fprintf(stderr, "[FPWATCH] 5 s: %d program(s) in range%c", n, 10);
+            for (int i = 0; i < n; i++)
+                fprintf(stderr, "[FPWATCH]   fp=0x%08X bound %u x, draws %u%c", t[i].fp, t[i].sets, t[i].draws, 10);
+        }
+        n = 0; t0 = now;
+    }
 }

@@ -174,6 +174,10 @@ The install folder also needs, beside the exes (the release zip has all of these
   for the EA Trax songs. Without it the game runs; only the extra Trax songs are skipped.
 - `SDL3.dll` (optional, the official x64 build from github.com/libsdl-org/SDL releases;
   the release zip ships 3.4.20). Without it controllers fall back to XInput + DualSense/DS4.
+- `nhl_d3dcompiler_47.dll` - Microsoft's HLSL compiler, the Windows SDK's
+  `Redist\D3D\x64\d3dcompiler_47.dll` renamed. The game loads it by full path so Proton
+  (Steam Deck) uses it instead of its own vkd3d-shader compiler, which loses the jersey
+  names and numbers (LOCAL_PATCHES #367). On Windows it is the same compiler as the system's.
 
 For development:
 - `tools\run_nhl15.ps1` boots `nhl\build\NHL15.exe` against a sandboxed VFS, with the

@@ -38,6 +38,7 @@
 #include <dxgi1_4.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
+#include "rsx_d3dcompiler_load.h"   /* #367: Microsoft's HLSL compiler under Wine too */
 #include <io.h>   /* _chsize_s, _fileno: #123 shader cache file */
 
 /* We need these GUIDs — define them here to avoid uuid.lib dependency */
@@ -702,7 +703,9 @@ static void fxc_load(void)
     if (!s_fxc_ht) { s_fxc_state = -1; return; }
     const char* dir = getenv("SHADER_CACHE_DIR"); if (!dir || !*dir) dir = "shadercache";
     CreateDirectoryA(dir, NULL);
-    char path[MAX_PATH]; snprintf(path, sizeof path, "%s/fxc_cache.bin", dir);
+    /* #367: Microsoft's compiler under Wine keeps its own file: the keys are HLSL text, and a Deck's
+     * old fxc_cache.bin holds vkd3d-shader output for the same keys. */
+    char path[MAX_PATH]; snprintf(path, sizeof path, "%s/%s", dir, rsx_d3dc_ms_under_wine() ? "fxc_cache_ms.bin" : "fxc_cache.bin");
     long good_end = 0; int nload = 0, nbad = 0;
     FILE* f = fopen(path, "rb");
     if (f) {
@@ -750,6 +753,12 @@ static HRESULT fxc_compile(const char* hlsl, size_t len, const char* name, const
     }
     const unsigned long long t0 = ps3_qpc_us();
     HRESULT hr = D3DCompile(hlsl, len, name, NULL, NULL, "main", profile, flags, 0, out, err);
+    /* [#365 test] NHL_TEST_FXC_MS=<vs>[:<ps>]: add that much to every real compile -- Wine's
+     * vkd3d-shader takes ~0.9 s per VS and ~0.45 s per PS on the Steam Deck. */
+    { static int vs_ms = -1, ps_ms = 0;
+      if (vs_ms < 0) { const char* e = getenv("NHL_TEST_FXC_MS"); vs_ms = e ? atoi(e) : 0;
+                       const char* c = e ? strchr(e, ':') : NULL; ps_ms = c ? atoi(c + 1) : vs_ms / 2; }
+      const int d = kind == 0 ? vs_ms : ps_ms; if (d > 0) Sleep((DWORD)d); }
     const unsigned long long dt = ps3_qpc_us() - t0;
     if (kind == 0) { HITCH_ADD(g_hitch_vs_us, dt); HITCH_ADD(g_hitch_vs_n, 1); }
     else           { HITCH_ADD(g_hitch_ps_us, dt); HITCH_ADD(g_hitch_ps_n, 1); }
@@ -4149,6 +4158,13 @@ static int s_fp_buffered = -1;   /* [#78] NHL_FP_BAKED=1 -> 0 */
 static u32 s_fp_cur_rt = 0;
 static u32 s_fp_wrap_id = 0;   /* [#89] program key for NHL_FP_SOLID_MODE=id */
 static u32 s_fp_last_key = 0;  /* [#89] key of the last vp_get_fp_pso result (manifest) */
+/* [#366] why vp_get_fp_pso gave a draw no pipeline: the source line of the NULL return
+ * (1 = negative-cached PSO, 2 = PSO creation failed), and the key it was building.
+ * A NULL draw keeps the PREVIOUS draw's s_fp_last_key, so without this its textures
+ * are logged under another program's key ([FPNULL], [TEXUSE] null=). */
+static int s_fp_null_line = 0;
+static u32 s_fp_try_key = 0;
+#define FP_RET_NULL return (s_fp_null_line = __LINE__, (ID3D12PipelineState*)NULL)
 static int fp_solid_wrap(char* hlsl, size_t cap)
 {
     static const char a1[] = "float4 main(PSInput input) : SV_TARGET {\n";
@@ -4352,12 +4368,13 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
                                           DXGI_FORMAT rtfmt, int exp32, u32 cmask, u32 cull,
                                           u32 cube_mask, u32 stencil)
 {
+    s_fp_null_line = 0; s_fp_try_key = 0;   /* #366 */
     if (nrt < 1) nrt = 1; if (nrt > 4) nrt = 4;
     if (rtfmt == 0) rtfmt = DXGI_FORMAT_R8G8B8A8_UNORM;
     extern uint8_t* vm_base;
     extern u32 cellGcmResolveOffset(u32);
-    if (!fp_addr || !vm_base) return NULL;
-    { static int _off=-1; if(_off<0)_off=getenv("FP_OFF")?1:0; if(_off) return NULL; }
+    if (!fp_addr || !vm_base) FP_RET_NULL;
+    { static int _off=-1; if(_off<0)_off=getenv("FP_OFF")?1:0; if(_off) FP_RET_NULL; }
     /* Resolve the VS: the draw's cached per-VP blob, else the primary. */
     ID3DBlob* vsb = NULL; u32 vs_hash = 0;
     if (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) {
@@ -4366,16 +4383,16 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
          * draw it with the primary VS */
         if (!vsb && async_on() && s_async_sync) {   /* #229: an essential draw waits for it instead */
             async_wait_vs(vs_hash); vsb = s_d3d.vp_vs[vs_idx].vs; }
-        if (!vsb && async_on()) { if (!s_fxc_collect) InterlockedIncrement(&s_async_skipped); return NULL; }
+        if (!vsb && async_on()) { if (!s_fxc_collect) InterlockedIncrement(&s_async_skipped); FP_RET_NULL; }
     }
     if (!vsb) { vsb = s_d3d.vp_vs_blob; vs_idx = -1; }
-    if (!vsb) return NULL;
+    if (!vsb) FP_RET_NULL;
 
     /* SET_SHADER_PROGRAM low bits = location+1 (same as textures): 1 = LOCAL
      * (VRAM), 2 = MAIN (gcm/cube emits 0x00B90001 for its VRAM-resident FP). */
     extern u32 cellGcmResolveLocated(int local, u32 offset);
     u32 off = cellGcmResolveLocated((fp_addr & 0x3u) == 1, fp_addr & ~0x3u);
-    if (off == 0xFFFFFFFFu) return NULL;
+    if (off == 0xFFFFFFFFu) FP_RET_NULL;
     /* [NHL local patch #82] Build from the program bytes captured when the draw
      * was RECORDED (fp_snapshot), not from VRAM now: NHL streams FPs through a
      * VRAM ring, and by the time the batch renders the slot may hold the next
@@ -4476,6 +4493,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
     }
     if (s_fp_cur_clamp) uhash ^= 0xC1A40000u ^ (s_fp_cur_clamp * 0x85EBCA77u);   /* #240: clamp-sampled variant */
     if (s_fp_cur_ptmin) uhash ^= 0x3A1F0000u ^ (s_fp_cur_ptmin * 0xC2B2AE35u);   /* #245: min-filter variant */
+    s_fp_try_key = uhash;   /* #366 */
     s_perf_pso_calls++;
     /* [NHL local patch #59] Key on CONTENT, not address: NHL streams its
      * in-game fragment programs through a VRAM ring, so the same program sits
@@ -4497,9 +4515,10 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             s_d3d.vp_fp[i].cull == cull &&
             s_d3d.vp_fp[i].cube_mask == cube_mask &&
             s_d3d.vp_fp[i].stencil == stencil)
-            { s_fp_last_key = uhash; return s_d3d.vp_fp[i].pso; }   /* #89 */
+            { s_fp_last_key = uhash; if (!s_d3d.vp_fp[i].pso) s_fp_null_line = 1;   /* #366 */
+              return s_d3d.vp_fp[i].pso; }   /* #89 */
     s_perf_pso_miss++;      /* falls through to a full decompile + D3DCompile */
-    for (int _q = 0; _q < s_fp_failed_n; _q++) if (s_fp_failed[_q] == uhash) return NULL;   /* [#84] */
+    for (int _q = 0; _q < s_fp_failed_n; _q++) if (s_fp_failed[_q] == uhash) FP_RET_NULL;   /* [#84] */
     /* [#227] a draw already known to be waiting: no decompile until its PS / PSO can be made */
     FppKey fpk; memset(&fpk, 0, sizeof fpk);
     const int fpp_on = fpp_enabled() && async_on() && !s_async_sync;
@@ -4512,12 +4531,12 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             if (!fxc_has(pe->k1, pe->k2, 1u, pe->len)) {   /* PS still compiling */
                 InterlockedIncrement(&s_fpp_hits);
                 if (!s_fxc_collect) InterlockedIncrement(&s_async_skipped);
-                return NULL;
+                FP_RET_NULL;
             }
             if (s_pso_frame_us > async_pso_budget()) {     /* PSO still over this frame's budget */
                 InterlockedIncrement(&s_fpp_hits);
                 InterlockedIncrement(&s_async_pso_deferred);
-                return NULL;
+                FP_RET_NULL;
             }
         }   /* bytecode ready and budget left: the full path below builds the PSO */
     }
@@ -4633,7 +4652,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
              * constant values. Refuse rather than cache it. */
             static int _rb = 0; if (_rb++ < 8)
                 fprintf(stderr, "[FP] fp=0x%08X: buffered constant block not rebound -- skipped%c", fp_addr, 10);
-            return NULL;
+            FP_RET_NULL;
         }
         /* [#322] live shadow-compare helpers read rsx_texscale[0].z: give constant-less
          * programs the backend b1 layout too (kc > 0 ones were rebound above) */
@@ -4641,7 +4660,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             !strstr(hlsl, "    float4 rsx_texscale[4];\n") && !fp_rebind_constants(hlsl, sizeof(hlsl))) {
             static int _rb = 0; if (_rb++ < 8)
                 fprintf(stderr, "[SHADOWCMP] fp=0x%08X: no b1 block to rebind -- skipped%c", fp_addr, 10);
-            return NULL;
+            FP_RET_NULL;
         }
         { static int _once = 0; if (!_once++) fprintf(stderr, "[FP] buffered fragment constants on (#78)%c", 10); }
         if (n <= 0) {
@@ -4667,9 +4686,9 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         n = rsx_fp_decompile_ex(fpuc, fpmax, fp_ctrl, dcube, hlsl, sizeof(hlsl));
     if (n <= 0) {
         /* [#84] negative cache: never re-decompile a program that cannot be */
-        for (int _q = 0; _q < s_fp_failed_n; _q++) if (s_fp_failed[_q] == uhash) return NULL;
+        for (int _q = 0; _q < s_fp_failed_n; _q++) if (s_fp_failed[_q] == uhash) FP_RET_NULL;
         if (s_fp_failed_n < 4096) s_fp_failed[s_fp_failed_n++] = uhash;
-        static int _e=0; if(_e++<16) printf("[FP] decompile fail (fp=0x%08X)\n", fp_addr); return NULL; }
+        static int _e=0; if(_e++<16) printf("[FP] decompile fail (fp=0x%08X)\n", fp_addr); FP_RET_NULL; }
     s_fp_wrap_id = uhash;   /* #89 id mode */
     if (fp_solid && !fp_solid_wrap(hlsl, sizeof(hlsl))) {
         static int _w = 0; if (_w++ < 4) fprintf(stderr, "[FP_SOLID] could not wrap fp=0x%08X%c", fp_addr, 10); }
@@ -5104,6 +5123,34 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             fprintf(stderr, "[CUBE] fp=0x%X compiled with cube units mask 0x%X%c",
                     fp_addr, cube_mask, 10); }
     }
+    /* [NHL local patch #364] Wine / Proton (Steam Deck): its HLSL compiler (vkd3d-shader) has no
+     * Texture2D.CalculateLevelOfDetail(Unclamped) -- "E5005: Method 'CalculateLevelOfDetail' is not
+     * defined", so every #240 clamped-edge / #245 point-sampled shader failed, was retried each
+     * draw and its surface was never drawn (NHL 15 on the Deck: a full-screen blue frame). Under
+     * Wine the level is computed from the screen-space derivatives of the texel coordinate
+     * (the isotropic LOD formula); Windows keeps the hardware query. */
+    { static int s_wine = -1;
+      if (s_wine < 0) { HMODULE nt = GetModuleHandleA("ntdll.dll");
+                        s_wine = nt && GetProcAddress(nt, "wine_get_version") ? 1 : 0; }
+      /* #367: only for Wine's own compiler; with nhl_d3dcompiler_47.dll the shader stays as on Windows */
+      if (s_wine && !rsx_d3dc_native() && strstr(hlsl, ".CalculateLevelOfDetail") && strstr(hlsl, "SamplerState rsx_samp[16] : register(s0);\n")) {
+          hlsl_replace_all(hlsl, sizeof hlsl, "t.CalculateLevelOfDetailUnclamped(s, uv)", "rsx_lodu(t, uv)");
+          hlsl_replace_all(hlsl, sizeof hlsl, "t.CalculateLevelOfDetail(s, uv)", "rsx_lod(t, uv)");
+          hlsl_replace_all(hlsl, sizeof hlsl, "SamplerState rsx_samp[16] : register(s0);\n",
+              "float rsx_lodu(Texture2D t, float2 uv) { uint w, h, n; t.GetDimensions(0, w, h, n);"
+              " float2 p = uv * float2(w, h), dx = ddx(p), dy = ddy(p);"
+              " return 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-20)); }\n"
+              "float rsx_lod(Texture2D t, float2 uv) { uint w, h, n; t.GetDimensions(0, w, h, n);"
+              " return clamp(rsx_lodu(t, uv), 0.0, (float)n - 1.0); }\n"
+              "SamplerState rsx_samp[16] : register(s0);\n");
+          /* [#365] the uint form of GetDimensions(mip, w, h, levels) is wrong under vkd3d-shader:
+           * jersey names / numbers (clamped glyph atlas, fp 0x2816B41 / 0x27DDB41) were missing
+           * on the Deck. Use the float form, which rsx_pt already relies on. */
+          hlsl_replace_all(hlsl, sizeof hlsl, "uint w, h, n; t.GetDimensions(0, w, h, n);",
+                                              "float w, h, n; t.GetDimensions(0, w, h, n);");
+          { static int _n = 0; if (_n++ < 8)
+              fprintf(stderr, "[WINE-LOD] fp=0x%X CalculateLevelOfDetail replaced (Wine HLSL)%c", fp_addr, 10); }
+      } }
     /* FP_IDCOLOR=1: give every fragment program a distinct flat colour derived
      * from its address. One frame then shows which program paints which surface,
      * instead of one run per candidate to test them by elimination. */
@@ -5199,7 +5246,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
           if (!pb) { fxc_queue(hlsl, hl, 1, -1, 0);
                      if (fpp_on) fpp_store(&fpk, hlsl, hl);   /* #227 */
                      if (!s_fxc_collect) InterlockedIncrement(&s_async_skipped);
-                     return NULL; }
+                     FP_RET_NULL; }
       }
       if (!pb) {
           hr = fxc_compile(hlsl, hl, "guest_fp", "ps_5_0", 1, 0, &pb, &e);   /* #123 */
@@ -5215,7 +5262,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
             printf("[FP] PS compile FAIL (fp=0x%08X): %s\n", fp_addr,
                    e ? (const char*)e->lpVtbl->GetBufferPointer(e) : "?");
         if (e) e->lpVtbl->Release(e);
-        return NULL;
+        FP_RET_NULL;
     }
     if (e) e->lpVtbl->Release(e);
 
@@ -5344,7 +5391,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
         pb->lpVtbl->Release(pb);
         if (fpp_on) fpp_store(&fpk, hlsl, strlen(hlsl));   /* #227 */
         InterlockedIncrement(&s_async_pso_deferred);
-        return NULL; }
+        FP_RET_NULL; }
     const unsigned long long _pso_t0 = ps3_qpc_us();
     hr = pl_create(&pd, &pso);   /* #128 pipeline library (+ #122 timing inside) */
     s_pso_frame_us += ps3_qpc_us() - _pso_t0;
@@ -5430,6 +5477,7 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
     s_d3d.vp_fp[s_d3d.vp_fp_n].pso     = pso;
     s_d3d.vp_fp_n++;
     s_fp_last_key = uhash;   /* #89 */
+    if (!pso) s_fp_null_line = 2;   /* #366 */
     return pso;
 }
 
@@ -8540,6 +8588,26 @@ static void render_frame(void)
     const unsigned long long _hzrf = ps3_qpc_us();   /* #122 */
     memset(s_rf_t, 0, sizeof s_rf_t); s_rf_t[0] = _hzrf;   /* #226 */
     s_pp_present_us = s_pp_wait_us = 0;
+    /* [#365 test] NHL_TEST_STALL=<sec>[:<ms>[:<count>]]: from <sec> after the first frame,
+     * sleep <ms> (default 10000) inside render_frame <count> times (default 1), 20 s apart --
+     * a stand-in for Wine's slow shader compiler (Steam Deck: one 9.96 s match-load frame). */
+    { static int st = -1, left = 0; static double at = 0; static DWORD ms = 0; static ULONGLONG t0 = 0;
+      if (st < 0) { st = 0; const char* e = getenv("NHL_TEST_STALL");
+                    if (e && *e) { at = atof(e); const char* c = strchr(e, ':'); ms = c ? (DWORD)atoi(c + 1) : 10000;
+                                   const char* c2 = c ? strchr(c + 1, ':') : NULL; left = c2 ? atoi(c2 + 1) : 1;
+                                   st = 1; t0 = GetTickCount64(); } }
+      if (st == 1 && left > 0 && (double)(GetTickCount64() - t0) / 1000.0 >= at) {
+          left--; at += 20.0 + ms / 1000.0;
+          fprintf(stderr, "[TESTSTALL] render_frame sleeps %lu ms (%d left)%c", (unsigned long)ms, left, 10);
+          Sleep(ms); } }
+    /* [#366 test] NHL_TEST_SLOW=<ms>[:<after sec>]: sleep <ms> in EVERY render_frame (from <after>
+     * seconds on) -- a PC running at Steam Deck frame rates (does the game drop player detail?) */
+    { static int sl = -1; static DWORD sms = 0; static double safter = 0; static ULONGLONG st0 = 0;
+      if (sl < 0) { sl = 0; const char* e = getenv("NHL_TEST_SLOW");
+                    if (e && *e) { sms = (DWORD)atoi(e); const char* c = strchr(e, ':'); safter = c ? atof(c + 1) : 0;
+                                   sl = sms > 0; st0 = GetTickCount64();
+                                   if (sl) fprintf(stderr, "[TESTSLOW] every frame sleeps %lu ms after %.0f s%c", (unsigned long)sms, safter, 10); } }
+      if (sl && (double)(GetTickCount64() - st0) / 1000.0 >= safter) Sleep(sms); }
     async_drain();    /* #225: background-compiled VS into their slots, PSO budget reset */
     fxc_run_jobs();   /* #124: vertex shaders queued while this batch was recorded */
     /* [NHL local patch] RSX_FRAMESTAT=1: once a second, what the frame being
@@ -10078,6 +10146,26 @@ static void render_frame(void)
                                                 ms_exp(dr, lexp), dr->cmask, lcull,
                                                 dr_cube_mask(dr), dr->stencil_key) : NULL;
                 s_async_sync = 1;
+                const int fpnull_l = (dr->fp_addr && !dpso) ? s_fp_null_line : 0;   /* #366 */
+                const u32 fpnull_k = s_fp_try_key;
+                /* [#366] every 5 s: guest-FP draws that got no pipeline, by reason (source line
+                 * of the NULL return) and the key they were building; first 120 reports */
+                { enum { FN = 48 }; static struct { int l; u32 k, fp, rt, n; } t[FN]; static int tn = 0, reps = 0;
+                  static ULONGLONG t0 = 0; static u32 total = 0;
+                  if (dr->fp_addr && !dpso && reps < 120) {
+                      total++;
+                      int i = 0; for (; i < tn; i++) if (t[i].l == fpnull_l && t[i].k == fpnull_k) break;
+                      if (i == tn && tn < FN) { t[tn].l = fpnull_l; t[tn].k = fpnull_k; t[tn].fp = dr->fp_addr; t[tn].rt = dr->rt_off; t[tn].n = 0; tn++; }
+                      if (i < tn) t[i].n++;
+                  }
+                  const ULONGLONG now = GetTickCount64(); if (!t0) t0 = now;
+                  if (now - t0 >= 5000) {
+                      if (tn && reps < 120) { reps++;
+                          fprintf(stderr, "[FPNULL] 5 s: %u draws without a pipeline, %d (reason, key) pairs%c", total, tn, 10);
+                          for (int i = 0; i < tn; i++)
+                              fprintf(stderr, "[FPNULL]   line=%d key=0x%08X n=%u fp=0x%08X rt=0x%08X%c",
+                                      t[i].l, t[i].k, t[i].n, t[i].fp, t[i].rt, 10); }
+                      tn = 0; total = 0; t0 = now; } }
                 ((D3D12DrawRecord*)dr)->fp_key = dr->fp_addr ? s_fp_last_key : 0u;   /* #89 manifest */
                 ((D3D12DrawRecord*)dr)->exec = 3;   /* #114 */
                 /* #118 [SLOTSTALE]: a slot this draw's descriptor points at was
@@ -10107,12 +10195,13 @@ static void render_frame(void)
                  * of a surface gives its key, this gives what that program samples. */
                 { static int tu = -1; static u32 tu_after = 0; static ULONGLONG tu_t0 = 0;
                   static u32 seen[4096]; static int ns = 0;
+                  const u32 tukey = fpnull_l ? fpnull_k : dr->fp_key;   /* #366: a NULL draw's own key */
                   if (tu < 0) { tu = getenv("NHL_TEXUSE") ? 1 : 0; const char* e = getenv("NHL_TEXUSE_AFTER");
                                 tu_after = e ? (u32)atoi(e) : 0; tu_t0 = GetTickCount64(); }
                   if (tu && ns < 4000 && dr->fp_addr && dr->rt_off && GetTickCount64() - tu_t0 >= (ULONGLONG)tu_after * 1000ull) {
                       for (int u = 0; u < D3D_TEX_UNITS && ns < 4000; u++) {
                           if (!dr->tex[u].set) continue;
-                          const u32 k = (dr->fp_key * 0x9E3779B1u) ^ (dr->tex[u].raw * 0x85EBCA77u) ^ (u32)u
+                          const u32 k = (tukey * 0x9E3779B1u) ^ (dr->tex[u].raw * 0x85EBCA77u) ^ (u32)u
                                       ^ (dr->tex[u].fmt << 24) ^ (dr->tex[u].w << 12) ^ dr->tex[u].h;
                           int f = 0; for (int i = 0; i < ns; i++) if (seen[i] == k) { f = 1; break; }
                           if (f) continue;
@@ -10122,7 +10211,7 @@ static void render_frame(void)
                           { static u32 dk = 0xFFFFFFFFu;
                             if (dk == 0xFFFFFFFFu) { const char* e = getenv("NHL_TEXUSE_DUMPKEY"); dk = e ? (u32)strtoul(e, NULL, 16) : 0u; }
                             extern uint8_t* vm_base;
-                            if (dk && (dr->fp_key == dk || (dr->fp_key ^ 0x5011D000u) == dk) && dr->tex[u].off && vm_base) {
+                            if (dk && (tukey == dk || (tukey ^ 0x5011D000u) == dk) && dr->tex[u].off && vm_base) {
                                 const u32 bf = dr->tex[u].fmt & 0x9Fu, tw = dr->tex[u].w, th = dr->tex[u].h;
                                 const int isdxt = bf >= 0x86u && bf <= 0x88u;
                                 char pn[160]; CreateDirectoryA("texdump", NULL);
@@ -10157,9 +10246,9 @@ static void render_frame(void)
                            * ADDRESS gamma nibble [23:20] (R1 G2 B4 A8). */
                           { const u32 fl = dr->tex[u].filter, c0 = dr->tex[u].ctl0, ad = dr->tex[u].addr;
                             int b13 = (int)(fl & 0x1FFFu); if (b13 & 0x1000) b13 -= 0x2000;
-                            fprintf(stderr, "[TEXUSE] key=0x%08X fp=0x%08X rt=0x%08X u=%d raw=0x%08X off=0x%08X %ux%u fmt=0x%02X ctrl1=0x%08X pitch=%u mips=%u rtslot=%d"
+                            fprintf(stderr, "[TEXUSE] key=0x%08X null=%d fp=0x%08X rt=0x%08X u=%d raw=0x%08X off=0x%08X %ux%u fmt=0x%02X ctrl1=0x%08X pitch=%u mips=%u rtslot=%d"
                                             " | filter=0x%08X bias=%.3f conv=%u min=%u mag=%u signed=0x%X ctl0=0x%08X minlod=%.2f maxlod=%.2f aniso=%u addr=0x%08X gamma=0x%X%c",
-                                    dr->fp_key, dr->fp_addr, dr->rt_off, u, dr->tex[u].raw, dr->tex[u].off, dr->tex[u].w,
+                                    tukey, fpnull_l, dr->fp_addr, dr->rt_off, u, dr->tex[u].raw, dr->tex[u].off, dr->tex[u].w,
                                     dr->tex[u].h, dr->tex[u].fmt, dr->tex[u].ctrl1, dr->tex[u].pitch, dr->tex[u].mips,
                                     dr->tex_rt[u], fl, b13 / 256.0, (fl >> 13) & 7u, (fl >> 16) & 0xFFu, (fl >> 24) & 7u, fl >> 28,
                                     c0, ((c0 >> 19) & 0xFFFu) / 256.0, ((c0 >> 7) & 0xFFFu) / 256.0, (c0 >> 4) & 7u,
