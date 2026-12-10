@@ -83,6 +83,7 @@ python -I tools\nhl_t32_lift.py nhl\t32\t32_patch_nhl15.json nhl\t32\patched
 python -I tools\nhl_ppu_flags.py "nhl\t32\baseline\recompiled\ppu_recomp_*.cpp"
 python -I tools\nhl_ppu_flags.py "nhl\t32\patched\recompiled\ppu_recomp_*.cpp"
 python -I tools\nhl_t32_extract.py
+python -I tools\nhl_t32_bagm.py
 python -I tools\nhl_spu_lift.py
 python -I tools\nhl15_hooks.py
 python -I tools\nhl15_more_leagues_hooks.py
@@ -112,6 +113,10 @@ The steps do this:
   - it puts a switch line into each stock function: the copy runs while 32 teams is on.
 
   Each lift takes about as long as the main one.
+- `nhl_t32_bagm.py` adds the Be a GM 32-team fixes to `nhl/port/nhl_t32_funcs.cpp`: NHL 15's
+  own six AHL divisions with all 32 clubs (Puck Peak's builder makes NHL Legacy's four) and
+  the draft's playoff round from the team manager (without them Be a GM crashes at season
+  end / in the draft with 32 teams on). It changes nothing when they are already in.
 - `nhl_spu_lift.py` lifts the Job Manager stage-0 kernel, the SPU programs and the jobs into
   `nhl/port/spu/`. It then runs `nhl_spu_dual.py` to write the AVX2 twin into
   `nhl/port/spu_avx2/`. This takes a few minutes. `docs/notes/SPU_RECON.md` explains the
@@ -195,6 +200,7 @@ For development:
 | `tools/nhl_spu_lift.py` / `nhl_spu_dual.py` | SPU lift and AVX2 twin generation |
 | `tools/nhl_restore_preamble.py` | Restores the hand-written `ppu_recomp.h` preamble |
 | `tools/nhl_t32_lift.py`, `nhl_t32_extract.py` | The 32-team lift and its function copies (#329) |
+| `tools/nhl_t32_bagm.py` | Be a GM 32-team fixes in the function copies (run after the extract) |
 | `tools/legacy2nhl15.py` (+ `rdb.py`, `nhl15_roster_layout.py`) | Converts an NHL Legacy roster to NHL 15 (the launcher has the same converter built in) |
 | `tools/nhl_missing_render.py`, `nhl_helmet_logos.py` | Mod checks: art a roster names that no archive has; helmet logos for a mod's jerseys |
 | `tools/nhl_t32_schedules.py`, `nhl_t32_ahl_schedules.py`, `nhl_t32_sched_inc.py` | Fetch the real NHL / AHL calendars into `nhl/t32/*.json` and turn them into `nhl/port/nhl_t32_sched.inc` (both already in the repo) |

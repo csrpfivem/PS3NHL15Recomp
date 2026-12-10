@@ -281,10 +281,12 @@ const uint8_t kDivision[32] = { 3, 4, 5, 5, 3, 6, 4, 4, 6, 4, 5, 3, 5, 3, 4, 5,
 /* Puck Peak's FARM_DIVISIONS (the 32-team code fills the AHL divisions with these slots). */
 struct FarmDiv { int division, conference; int slots[10]; };
 const FarmDiv kFarmDivs[] = {
-    { 12, 8, { 52, 38, 41, 44, 45, 50, 58, -1 } },
-    { 13, 8, { 60, 33, 56, 37, 46, 53, 54, 55, -1 } },     /* + the two clubs past 61 */
-    { 10, 9, { 36, 39, 40, 43, 48, 47, 61, -1 } },
-    { 11, 9, { 34, 42, 35, 51, 49, 57, 59, 32, -1 } },
+    { 12, 8, { 52, 38, 41, 44, 45, 50, -1 } },
+    { 13, 8, { 58, 60, 33, 56, -1 } },                     /* + the two clubs past 61 */
+    { 15, 8, { 37, 46, 53, 54, 55, -1 } },
+    { 10, 9, { 36, 39, 40, 43, 48, -1 } },
+    { 11, 9, { 47, 61, 34, 42, 35, -1 } },
+    { 14, 9, { 51, 49, 57, 59, 32, -1 } },
 };
 const int kAhlPacific[4] = { 1, 7, 8, 13 };   /* league, leaguegroup, conferencegroup, divisiongroup */
 

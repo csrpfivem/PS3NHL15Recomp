@@ -26,3 +26,8 @@ RosterKind roster_kind(const std::vector<uint8_t>& sysdata);
 std::string fit_roster_nhl15(const std::vector<uint8_t>& in, const std::vector<std::filesystem::path>& nhlng_bigs,
                              const std::vector<std::filesystem::path>& render_dirs, std::vector<uint8_t>& out,
                              std::vector<std::string>* report);
+
+// The game's built-in roster (nhlng.db from nhlng_bigs) as a roster save SYS-DATA. The game adds
+// pack teams / 32 teams / more leagues to a roster as it loads one; with no roster save it plays
+// nhlng.db as is, so the launcher places this one. Returns "" or an error.
+std::string stock_roster_save(const std::vector<std::filesystem::path>& nhlng_bigs, std::vector<uint8_t>& out);

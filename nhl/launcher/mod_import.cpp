@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -141,9 +142,15 @@ std::string variant_of(const fs::path& usrdir, const fs::path& root)
     std::error_code ec;
     fs::path rel = fs::relative(usrdir.parent_path(), root, ec);
     // [NHL 15] the title folder is kTitleId (BLUS31436); kTitleIdEu is "" (no European edition)
+    // any PS3 title id folder (4 letters + 5 digits, from NHL 14): mods made for NHL Legacy (BLUS31540)
+    // or NHL 14 (BLUS31179) are dropped in as they are
     auto title_dir = [](const fs::path& f) {
         const std::string n = narrow(f.filename().wstring());
-        return _strnicmp(n.c_str(), kTitleId, 9) == 0 || (*kTitleIdEu && _strnicmp(n.c_str(), kTitleIdEu, 9) == 0);
+        if (_strnicmp(n.c_str(), kTitleId, 9) == 0 || (*kTitleIdEu && _strnicmp(n.c_str(), kTitleIdEu, 9) == 0)) return true;
+        if (n.size() < 9) return false;
+        for (int i = 0; i < 9; i++)
+            if (i < 4 ? !isalpha((unsigned char)n[i]) : !isdigit((unsigned char)n[i])) return false;
+        return n.size() == 9 || n[9] == '_' || n[9] == '-';
     };
     while (!rel.empty() && rel != "." && title_dir(rel))
         rel = rel.parent_path();

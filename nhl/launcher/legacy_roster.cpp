@@ -465,6 +465,7 @@ void encode(const Table& t, const Rows& R, const std::vector<Val>& vals, uint8_t
     }
 }
 
+std::string pack_roster_save(Db& T, const std::vector<uint8_t>& lay, std::vector<uint8_t>& out);
 }  // namespace
 
 RosterKind roster_kind(const std::vector<uint8_t>& d)
@@ -871,6 +872,45 @@ std::string fit_roster_nhl15(const std::vector<uint8_t>& in, const std::vector<f
         memset(&db[t.rows_at + n * t.recb], 0xDB, (t.cap - n) * (size_t)t.recb);
         put16(&db[t.start + 0x16], t.name == "ttOk" || t.name == "oYeE" ? t.cap : (uint16_t)n);
     }
+    if (std::string e = pack_roster_save(T, lay, out); !e.empty()) return e;
+
+    if (report) {   // each line once
+        std::set<std::string> seen;
+        for (const std::string& l : rep)
+            if (seen.insert(l).second) report->push_back(l);
+    }
+    return "";
+}
+
+// The game's built-in roster (nhlng.db) as a roster save, in the embedded layout (2026-12-08, found
+// on the NHL 14 port: with no roster save the game plays nhlng.db untouched, so the roster options --
+// pack teams, 32 teams, more leagues, all applied as a roster save loads -- did nothing).
+std::string stock_roster_save(const std::vector<fs::path>& nhlng_bigs, std::vector<uint8_t>& out)
+{
+    std::vector<uint8_t> lay;
+    if (!inflate_all(kNhl15RosterLayoutZ, sizeof kNhl15RosterLayoutZ, lay, kNhl15RosterLayoutSize) || lay.size() != kNhl15RosterLayoutSize)
+        return "internal: bad roster layout";
+    Db T;
+    T.d.assign(lay.begin() + 0x2C, lay.end());
+    if (!parse_db(T) || (size_t)be32(&T.d[8]) + 4 != T.d.size()) return "internal: bad roster layout";
+    Db N;
+    if (!read_nhlng(nhlng_bigs, N.d) || !parse_db(N)) return "cannot read NHL 15's built-in roster (nhlng.db in cacheboot.big)";
+    for (const Table& t : T.t) {
+        const Table* n = N.find(t.name);
+        if (!n || n->recb != t.recb || n->fields.size() != t.fields.size() || n->cnt > t.cap)
+            return "NHL 15's built-in roster does not match the roster layout (table " + t.name + ")";
+        memcpy(&T.d[t.rows_at], &N.d[n->rows_at], (size_t)n->cnt * t.recb);
+        put16(&T.d[t.start + 0x16], n->cnt);
+    }
+    return pack_roster_save(T, lay, out);
+}
+
+namespace {
+// checksums + the save container around T's DB (header from the layout)
+std::string pack_roster_save(Db& T, const std::vector<uint8_t>& lay, std::vector<uint8_t>& out)
+{
+    std::vector<uint8_t>& db = T.d;
+    const uint32_t dbsize = be32(&db[8]);
     // checksums (= db_fix_crcs in the game's nhl_roster.cpp)
     std::vector<const Table*> order;
     for (const Table& t : T.t) order.push_back(&t);
@@ -898,11 +938,6 @@ std::string fit_roster_nhl15(const std::vector<uint8_t>& in, const std::vector<f
     memcpy(&out[0x30], comp.data(), clen2);
     put32(&out[0x28], crc_msb(&out[0x2C], out.size() - 0x2C) ^ 0xFFFFFFFFu);
     put32(&out[0x10], (uint32_t)mz_crc32(MZ_CRC32_INIT, &out[0x1C], out.size() - 0x1C));
-
-    if (report) {   // each line once
-        std::set<std::string> seen;
-        for (const std::string& l : rep)
-            if (seen.insert(l).second) report->push_back(l);
-    }
     return "";
 }
+}  // namespace

@@ -3,8 +3,8 @@
 
 // #327: version info (see port/app.rc). Bump with each release.
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     1,0,0,0
- PRODUCTVERSION  1,0,0,0
+ FILEVERSION     1,0,1,0
+ PRODUCTVERSION  1,0,1,0
  FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
  FILEFLAGS       0
  FILEOS          VOS_NT_WINDOWS32
@@ -17,11 +17,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "NHL 15 native port project"
             VALUE "FileDescription",  "NHL 15 Native launcher"
-            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "FileVersion",      "1.0.1.0"
             VALUE "InternalName",     "NHLLauncher"
             VALUE "OriginalFilename", "NHLLauncher.exe"
             VALUE "ProductName",      "NHL 15 Native"
-            VALUE "ProductVersion",   "1.0.0"
+            VALUE "ProductVersion",   "1.0.1"
             VALUE "Comments",         "Fan-made recompilation. Contains no game data; requires your own copy of the game."
         END
     END
