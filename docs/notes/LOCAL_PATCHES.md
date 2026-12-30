@@ -961,7 +961,7 @@ User chose the full group build (not the Norway-group hack).
 - Built: nhl\build (build_361b.log) -> Test Install NHL15_361b.exe; instrumented nhl\build_pgogen (build_pgogen_361b.log) -> Test Install NHL15.exe for the PGO runs.
 ## #363 PGO instrumented build: launcher settings lost (nhl/port/nhl_config.cpp; Legacy #356)
 - User, 12-06: the PGO runs "exited on a code 0". All three instrumented launches (game_20261206_224943 / 225002 / 225021) lived about 7 s each:
-  - Log showed "VFS root: D:/Recomp Work/NHL 15 PS3" (the install's parent), no skip intro, no 32 teams, vp6bridge off.
+  - Log showed "VFS root: <folder>/NHL 15 PS3" (the install's parent), no skip intro, no 32 teams, vp6bridge off.
   - Then a FontFusion truetype.cpp:3667 assert and sys_process_exit(1).
 - Cause:
   - nhl_config_load turns nhl_settings.ini into environment variables with SetEnvironmentVariableA.
@@ -1058,3 +1058,241 @@ User chose the full group build (not the Norway-group hack).
 - equip_header: a first word <n>_<n>_<n> (or jersey_<n>_<n>_<n>) with nothing after it, or Jersey / Helmet / Gloves = that jersey's name block / equipment (era from the style, equipment variant = jersey variant + 1). tex_team_slot finds the team from wgjx (style, LQDG art, TccF variant) and logs "[teams] [1_12_3] = FLA home jersey, Reebok era"; an id not in the roster is logged and skipped. The long form still works.
 - nhl_equipment_ini.py writes jersey blocks as [<id> Jersey/Helmet/Gloves] with "; FLA Home jersey, Reebok era" (or "(1 of 2)"), a key to the three numbers at the top; old long-header values carry over to the new blocks (checked).
 - Checked: Legacy install_test ([1_12_3] named, [jersey_1_12_4 Helmet] applied, a bad item word and a missing id logged); NHL 15 install_test with 32 teams on ([1_12_3] named, [1_12_4 Gloves] resolved). NHL 14 source patched after its PGO build compiled nhl_roster.cpp (not built yet).
+
+## Shared changes #375 to #427 (from the NHL Legacy log)
+
+## #375 Team packs: what the game's own teams have, and the Team Pack Editor (2026-12-23, all three games)
+- User request (list from pack makers): league logo, ice lines, ice ads, schedule / games per opponent, playoff structure; announcer name, arena, centre line, menu colours; per player art id, face, helmet, stick, helmetless. Everything in it is a pack.ini / players.csv key now; docs/TEAMPACKS.md (rewritten) has the full list.
+- Files: nhl/port/nhl_pack_more.inc (included by nhl_roster.cpp: keys, name lookups against the loaded roster, id picks, schedule, playoffs, ice, players), nhl_pack_art.cpp/.h (logos and rendering files made from PNG / JPG / BMP), tools/team_pack_editor.html (offline page; opens / saves pack zips), launcher main.cpp ("Make a team pack" when <install>\tools\team_pack_editor.html exists). A release has to ship that html. The game writes tools\team_pack_editor_lists.js (teams, arenas, players of the loaded roster) next to it at start.
+- Hooks: ice_lines_<n> pick (func_015A27C4), Season defaults (exit of func_00232294), rink ad spots (after func_0021CB40). Legacy: nhl_hooks_gen.py / nhl_hooks_data.py. NHL 15 (func_015D1998 / 00232CB8 / 0021E084) and NHL 14 (func_0159B72C / 0017A720 / 00165AF0): tools/nhl_pack_hooks.py.
+- Arenas: a pack team gets its own copy of its arena row; the room table has 192 / 183 / 182 slots for 187 / 178 / 177 stock arenas (Legacy / 15 / 14), grown with packs on and cut back on save. NHL 14's centerline field was 5 bits, 6 with packs on.
+- Playoffs: Season option words +0x90 = teams (16 / 8 / 4 / 2), +0x60 = bracket type (8 NHL divisions + wildcards, 1 per conference, 3 whole league), +0x24 and +0x6C.. = series length. The bracket code (class at season + 0x1F8, func_0026AF90 .. func_0026EDC4) builds all of these itself. With the NHL's 8 / 16 a league with fewer than 16 teams hung after "The Playoff Matchups have been determined" (Stop simulation did nothing): nhl_pack_bracket now picks the largest bracket the league fills. The clinch letters follow it (nhl_groups.cpp).
+- schedule.csv in the pack's folder is used without a key. Bad lines are skipped and logged.
+- TXT_NICKNAME_<abbr> / TXT_NICKNAME_ALT_<abbr>: Season's news posts had no team name for pack teams.
+- NHL 15 / 14: nhl_loc_team_text knew 10 of the 12 new league names, so ids 30 and 31 were blank in League Type.
+- players.csv ratings are the shown 36-99 (stored 0-63). The overall the game shows is computed from them.
+- cellPad.c: PAD_FILE.menu = keys for the port's own save list (test runs only).
+- Checked in game (Legacy): logos, ice, colours, helmetless, portraits, 25 ratings of one player, own schedule, seasons simulated to a champion with 4 teams by conference (best of 3), 8 by league, 16 by conference. NHL 15 and NHL 14: the same league to a champion, matches with pack ice.
+- Behaviour change for older packs: commentators now say a pack player's surname when they have it (commentary = none turns it off).
+- Season hang at "Simulating" (seen as #335's sim-pick hang, now understood; NHL 14 soak run 2026-12-23, 5th season): cloned pack teams had exactly 18 skaters + 2 goalies and no reserves, so injuries left holes in the lines (-1 slots) until a faceoff found nobody on one side's ice. func_001528EC (NHL 15 func_00153F38, NHL 14 func_002CD928) then picks forever. clone_rows keeps up to 5 more skaters and a third goalie as reserves; nhl_sim_pick_stuck handles an empty side (sends one of the team's skaters, a centre if possible) and steps in after 5000 misses instead of 200000. Player records: obj + 0x450 + side * 0x2228 + n * 392 (NHL 15 / 14: 0x43C, 0x2218).
+- **Memory corruption with pack leagues** (found by the same soak runs: NHL 15 aborted in malloc after 6 seasons in one session, Legacy hung in func_00123C70): the game has per-team tables of 126 entries on the stack, indexed by team number, and pack teams are 252 and up. func_003D3280 / 003D3448 / 003D38AC (playoff reseeding) wrote up to 0x500 bytes over the callers' frames after every round; func_00393E68 (lineup check after each simulated day) wrote an unavailable player of a pack team through a garbage pointer, and never fixed those teams' lineups. The frames are 0x610 larger and the tables 512 entries now (pack teams end at 510) (hook data; NHL 15 / 14: nhl_pack_hooks.py `seeds` and `daily`). These bugs are in the releases before this one as well.
+- Soak on the final code (2026-12-23): NHL 14 10 of 10 seasons in one session; NHL 15 20 rounds in one session with a temporary heap check on every block (no damage found; about half were full seasons, the others stopped at a menu the key script missed). An earlier build without the reserves / empty-side fixes (lost for a while in NHL 15 / 14 by a porting script) hung in NHL 14's 3rd season and corrupted the heap in NHL 15's 9th; that heap damage was not traced to one write.
+- OPEN: in one Legacy session of four that simulated this far with packs on, the user's team record on the calendar was garbage (1079802604-1-3513) from the end of a KHL regular season on, and again in an NHL season started after it. Season Central showed 0-0-0. Results, standings and bracket were right. Not reproduced in two more KHL runs. The text is built from three ints handed to func_0037AB18 (codes 0xA5-0xA8, loc_0037B0D8); their source is not found.
+- Bracket type 3 (whole league): the qualifiers' list came split by conference, so the games were 1-3 / 2-4 of the whole list while the winners were picked inside each half: both teams of one series went on. nhl_pack_flat makes it one list at the first round (func_0026E688, NHL 15 func_0026F220, NHL 14 func_00259824), crossed over between the conferences. It has no form for 2 teams: nhl_pack_bracket uses type 1 for a final of two conferences, else at least 4 teams.
+- Checked after these fixes (Legacy): 4 teams `league` best of 5, 8 teams without conferences best of 3, 2 teams by conference best of 5, all to a champion with the right finalists.
+
+## #376 community patch: NHL 13 fights, Two-Line Pass, 10000 jerseys, scorebug mods (Legacy; the last three also NHL 15 / 14)
+Source: "All changes for the recomp.zip" (a patch against v1.0.7 whose source version had never been built). Taken over with these changes:
+- Two-Line Pass (nhl_two_line.cpp, hook TWOLINE-MENU + the text line in func_000D9EEC's wrapper, tag [NHL-376]): EA's setting 13 in the Rules lists. Added: the stoppage banner's text ("2LinePass", its text was gone too) and a log line "[two-line] called". Checked: shows before a game and in the pause menu, the call is made in computer v computer games in Legacy and NHL 15. NHL 14: the call is made too (banner "Two-Line Pass", 1st period, computer v computer). NOT tested: a roster with more than 1000 jerseys in a real game.
+- Jersey room 1000 -> 10000 (kMoreCap). Added: a save shrinks to 1000 (the RPCS3 patch's room) when 750-1000 jerseys are used, so those rosters work as before; only above 1000 the file has the big table, which older versions and RPCS3 do not load.
+- Scorebug mods (nhl_scorebug.cpp, hooks SCOREBUG-AREA / -TEXT), docs/SCOREBUG_MODS.md. Unchanged.
+- NHL 13 fights (nhl_oldfights.cpp, hooks OLDFIGHTS-*, [game] old_fights), docs/OLD_FIGHTS.md. Changed: the animation file is read from <install>\oldfights\anim.cba by nhl_oldfights_file (called in nhl_teampack_art_override) instead of being copied into the hdd1 cache, and AntAssetPP goes 16 -> 17 MB in guest memory (0x01B051ED) instead of in eboot.elf, so nothing on disk changes; without a usable anim.cba it stays off with a log line. tools/oldfights_anim/make_anim.py makes the file from two game folders. NOT RUN in this source version: needs a decrypted NHL 13.
+- NHL 15 / 14: tools/nhl_376_hooks.py (same file in both, 4 hooks), own addresses in nhl_two_line.cpp / nhl_scorebug.cpp. No old fights there.
+
+## #377 Team Pack Editor: the game's own teams, jerseys / gloves, players.csv import, whole-ice pictures (2026-12-23, all three games)
+
+- `[BOS Team]` takes pictures (logo, center_ice, center_line, full_ice; also `logos/BOS.png` ...) and all arena / sound keys; `[NHL League]` takes logo, ice_lines and the ads. Works without a pack league. `[NYR@216 Team]` = the team in roster row 216, for teams that share a key.
+- Glove / helmet blocks no longer need a pack league: the equipment table (vbHh) gets extra room on load (`nhl_equip_more`) and is cut back to 6000 on save; the game keeps the row order, so only added rows can be cut.
+- `full_ice`: the rink file's centre-logo piece (18 corners) is stretched over the whole rink, 1 cm up, and the team's centerlogo texture becomes 1024x2048 (`pa_ice_mesh`, `pa_full_ice`, `pa_rw4_tall`). Per home team; the mesh is made from the player's own file. Two traps: the piece also carries the half rink's own picture (u 0..1, repeating), so u stays in .01-.99 or its board edge shows as a thin line at centre ice; and the template's black corners must be filled for the wide rink.
+- `ice_lines_N` pictures are HALF a rink, mirrored: no whole-rink picture there.
+- `arena_type` 0 / 1 picks ice_nhl / ice_intl. The Overhaul roster gives SHL arenas 0 with the wide arena 252: black gap at the boards, also without any pack. `arena_type = 1` cures it.
+- The game writes `team_pack_editor_lists.js` (now after the stock names are applied) and previews into `tools/team_pack_editor_art` (about 1250 PNGs, 24 MB, only on the player's PC).
+- `rw4_tex` reads the main size from the header (0x44 / 0x48): mods' files carry trailing bytes.
+- Checked in game: Legacy (names, logo, center ice, colors, jersey name, gloves, helmets, ad, whole ice on NHL and wide rink, blank ice, normal ice in the match after, an editor-made zip, roster save and reload); NHL 15 and 14 (whole ice, previews; gloves, helmets and jersey name in NHL 14).
+- OPEN: one crash in Legacy as a second match started (null object in a physics thread, func_01571BF0, lr 0x01571E1C, no art file involved). Not seen again in the later matches, the same steps included, nor under CPU load. Cause unknown.
+
+
+## #378 Sharp whole-ice picture, drawn boards line removed (all three ports, 2026-12-23)
+
+- `full_ice` was 1024 x 2048 for the whole rink. The guest file stays that size; `ice_hd_set` (nhl_pack_more.inc) makes a
+  2048 x 4096 (picture longer than 1200) or 4096 x 8192 (longer than 4096) DXT3 copy next to it (`ice_hd1.bin`) and the
+  renderer swaps it in: `g_tex_hd_hook` in rsx_d3d12_backend.c, called when a mipmapped DXT texture is uploaded, compares
+  the guest's level 0 with the small file's. Only the GPU copy grows. `NHL_ICE_HD=0` = off.
+- `drop_outline` (nhl_pack_art.cpp): a thin dark line around a rink drawing is replaced with the ice beside it.
+- `resized` and `dxt_levels` use every core for large pictures, and `resized` holds 64 rows at a time.
+- Checked in a match: Legacy (Boston 2000 px, Carolina 5000 px, normal team after it), NHL 15 and NHL 14.
+
+
+## #379 Open installed team packs in the editor, update them in place (all three ports, 2026-12-23)
+
+- Launcher MODS page: a mod with an .ini under USRDIR/teampacks has an **Edit team pack** button. `write_editor_pack`
+  (mod_import.cpp) writes its files as base64 to `tools/team_pack_editor_open.js`, which the page loads by itself. Over
+  48 MB only the teampacks folder is handed over. `--edit-pack <mod>` does it without a window.
+- The editor keeps the mod's name, opens .zip, .ini and folders, asks which pack when a mod has several, and puts
+  `<mod>/team pack editor.txt` in the zip. With it `import_mod` swaps only the teampacks folder of the mod of that name
+  (also for "Name (1).zip"); the mod's other files stay. A renamed zip is a mod of its own. Other mods install as before.
+
+
+## #380 Team Pack Editor on its own, and saving into a mod's folder (all three ports, 2026-12-23)
+
+- `tools/team_pack_editor.html` is one file with the lists of all three games in it (`tools/editor_builtin.py` puts them
+  between `/*BUILTIN*/` and `/*END*/`, from the `team_pack_editor_lists.js` each game writes). Lists beside the page still win.
+- It reads art itself: Apt .big (RefPack, DDS), RenderWare 4 .rpsgl (chunkzip) and the disc's EB archives, from a mod's or
+  the game's folder. Small copies are kept in the browser (IndexedDB).
+- **Update folder** (File System Access, Chrome / Edge) writes only the pack's files into the mod, removes the pack files that
+  are gone, keeps `pack.ini.bak`, and refuses the game's own folder.
+
+
+## #381 The games' own pictures inside the editor (all three ports, 2026-12-23)
+
+- About 2,300 small WebP previews (logos, center ice, center lines, ads, jerseys) sit between `/*ART*/` and `/*ENDART*/` in
+  `tools/team_pack_editor.html`: `{idx:{game:{name:n}},list:[base64]}`. No folder has to be picked. A mod's pictures still win.
+- `tools/players_template.csv`: every players.csv column, five example players.
+
+
+## #382 Every ad spot on the ice by itself (all three ports, 2026-12-24)
+
+- The rink model (`rendering/stadium/ice_nhl_container_0.rpsgl`, the intl one alike) has 16 ad patches; the ice struct has a byte for
+  each at +0xC: center 1-4, blue line 1-2, faceoff 1-4, goal line 1-4, net 1-2. The games load only the first 14 (seen in all
+  three logs), see #383 for the two net patches. New keys `goalline_ads`, `goalline_ad1`-`4`.
+- `ice_hotspot_0_*` (512 x 512) is for the center spots, `ice_hotspot_1_*` (512 x 256 on a 5 : 2 patch) for the rest: pictures are no longer
+  stretched there.
+- Fixed: OHL / QMJHL / WHL are leagues 8 / 9 / 10 in NHL 15 and 14 (9 / 10 / 11 in Legacy); `[OHL League]` and `ice_ads = OHL` hit the next one.
+- Editor: `adMap()` draws the rink; `stockAds()` has each league's own ads, read out of func_0021CB40 / 0021E084 / 00165AF0.
+
+
+## #383 The two ads behind the nets (all three ports, 2026-12-24)
+
+- The ice's picture loader (Legacy func_015A2844) goes through 20 slots; a table says which number of the rink's data each one shows:
+  Legacy 0x02290EB0, NHL 15 0x022E18C4, NHL 14 0x0230EEC4. Slots 3-16 are the 14 known ads (61-74); 17 and 18, the nets, hold -1 = none,
+  though their two numbers (75, 76) are filled in from the ice struct like the others.
+- `nhl_pack_ice_spots` writes 75 / 76 there when the league's pack sets `net_ads`, `net_ad1` or `net_ad2`, else puts -1 back.
+- Seen in a match: net 1 in Legacy and NHL 15, net 2 in NHL 14; both pictures load in all three.
+
+
+## #384 New jerseys and jersey pictures for any team (all three ports, 2026-12-24)
+
+- `[BOS New Jersey]`, `[BOS New Jersey 2 Helmet]`, and picture keys in every jersey block (docs/TEAMPACKS.md). `pack_new_jerseys` adds rows to `wgjx`
+  (free variants 0-30, remembered in teampack_ids.txt) and `vbHh` on each roster load; `pack_new_jerseys_strip` takes them out on save.
+- `jersey_art_override` makes the six files of a jersey when the game opens them, from the jersey it copies: `pa_rw4_put` swaps the
+  pictures, `pa_rw4_flat` flattens relief and shine, `pa_rw4_rename` rewrites whatever id is inside (some mods' files carry another
+  jersey's id, which gave solid blue socks). Kept in %TEMP% (key "J4|").
+- Editor: jersey boxes take pictures, "Make a simple one from colors", "Save one to draw on"; `jerPreview` makes the menu picture with a map
+  (texture coordinate, light and body per pixel) worked out from the games' own jerseys and previews, one per era.
+- Game teams can also set `helmet` (brand) and `visor` (tint) in the editor; the games took both already.
+- Seen in matches: new jersey in all three, a pack team's third jersey, a 90s style one, `stitching = keep`, own maps; a roster saved and
+  loaded again has each new jersey once.
+- Limit raised from 10 (one-digit file names, our own choice) to 32 jerseys a team, the 5-bit menu index `xnYt`. `pa_rw4_rename` moves longer names
+  into a block of their own. NHL 14's `vbHh.TccF` (helmet / glove variant) has only 4 bits: `nhl_gear_wide` makes it 5 while packs add jerseys, 4 again on save.
+- Fixed: NHL 15 (and partly NHL 14) wrote into Legacy's %TEMP%\NHLLegacy_t32, so two games starting together could read each other's league
+  database ("roster appears to be damaged"). Now NHL15_t32 / NHL14_t32.
+- Seen: 32 Carolina jerseys cycled in the menu, a match in a jersey numbered 25-28, in all three; save and reload in Legacy and NHL 14.
+
+- #395 (2026-12-27) runtime/spu/nhl_loadskip.inc, spu_dma.h, spu_channels.c, spu_interp.c, nhl_jobrec.inc, nhl/port/nhl_code_spans.c (made by tools/nhl_code_spans.py): NHL_LOADSKIP=1 leaves never-read program code out of GETs; =2 junk check. Default 0: no gain measured on the PC. Backups runs\before_395.
+- #396 (2026-12-27) tools/nhl_spu_bss.py + nhl_bss_tail in spu_helpers.h: the start-up jump into the 16-store .bss loop runs compiled (53 programs; 0204F400, 02052A80, 0206C980 unchanged). Run AFTER nhl_spu_opt.py. NHL_BSS_TAIL=0 = old. Interpreter entries 2 million -> about 65,000+ a match; no measurable time gain.
+- #398 (2026-12-27, all three) cellGcmSys.c: GCM_FLIP_LOCK default 2 (30 -> 15 directly). Backups runs\before_398.
+- #399 (2026-12-27, all three) cellGcmSys.c: the lock steps back up after 2 good seconds (was 4), waits reset after 30 s at the fast level.
+
+- #400 (2026-12-28, Legacy only so far) tools\nhl_spu_pair.py + runtime\spu\nhl_spu_pair.inc: pairs equal, independent 128-bit SPU steps into one AVX2 step (fast-float AVX2 copy only; the original text stays in #else, NHL_SPU_PAIR=0 turns it off). Run LAST: hooks, nhl_spu_opt.py, nhl_spu_bss.py, then `nhl_spu_pair.py <port>/spu --blocks <W>\runs\pair_blocks.txt --write`. Four chunks of nhl_prog_01EA4600: B668, 6E50, 8F00, C080. Effects program (0135) 213.5 -> 195.7 kcyc in replay (-8.4%, 5 alternating rounds) = under 1% of all SPU time. Replay AVX-512 6240/6240, AVX2 5525/6240 with the same mismatch lines as #399. Of 80 runs tested on random inputs 19 were exact and >= 6% faster; the rest gain nothing or get slower, 10 differ (looks like NaN bits, not looked into). Backup runs\before_400. Build packlab\NHLLegacy_400.exe; no live match run yet.
+- #401 (2026-12-28, all three) player report: Live the Life CHL teams became Abbotsford after team selection (32 teams on), and pack leagues wore other clubs' jerseys in Season Mode.
+  (1) func_00128418_t32 took the #333 roster shortcut without the func_00238E50 mode check its stock twin has since #334: career / season keys were read as roster slots. Check added.
+  (2) nhl_tid.h: TeamInfo holds two ids (+8 season key, +0xA real slot) but had ONE high bit in +0xB, and the season record builder (func_003DA454; NHL 15 func_003D98DC, NHL 14 func_000CE67C)
+  wrote none, so slot 275 read as 19. Now bit 0 = +8, bit 1 = +0xA (nhl_tid_hi2), written by the record builder and the list writer (stock + _t32). The season database keeps 9 bits, so existing saves are right again.
+  Generators updated (nhl_hooks_data.py regenerated, nhl15_ / nhl14_league_hooks.py). Backups runs\before_401, before_401b.
+  Seen: CHL first game QMJHL / OHL (Legacy), QMJHL (15), WHL (14); KHL season in the menu (Legacy, 32 teams on and off, old save), Lab League (slots 276 / 277) in the menu and on the ice (15, 14); NHL career, Play Now with KHL teams (Legacy).
+
+- #402 (2026-12-28, all three) shader preloading: libs\video nhl_shader_pre/rec/list.inc, rsx_d3d12_backend.c, edat.c, ppu_fs.cpp. NHL_PRELOAD=0 off. 1274 pipelines; list made by tools\nhl_shader_list.py from runs\shrec*. Backups runs\before_402.
+- #403 (2026-12-28, all three) drawing: register-constant blocks, FIFO fast path, only used VP constants (NHL_CB_FULL=1 old), atlas only when needed; PPU stores to SPU lock lines without the lock (protocol in spu_coherency.c; NHL_COH_FAST=0 old); draw-command builder waits idle in nhl_cmdq_poll (NHL_CMDWAIT_US=0 old; hook made by tools\nhl_hooks.py in Legacy, BY HAND in 15/14); NHL_FREEZE_MEM=<file> writes guest memory and all SPUs at a freeze. Backups runs\before_403.
+- #404 (2026-12-28, all three) puck trail inline vertices (NHL_INLINE=0), register table (NHL_REG_TABLE=0), NHL_TEX_PEEK=0; Winter Classic teams of a roster with < 15 players are filled from their clubs (nhl_roster.cpp event_teams_fill); player geometry always native (NHL_EDGE_NATIVE=0 lifted) and the CROWD's four geometry stages too (NHL_CROWD_NATIVE=0): tools\nhl_crowd_hooks.py runs LAST on the crowd program. Launcher row "Fast player geometry" removed. Legacy default settings 18.6 -> 12.9 G cycles/s. Backups runs\before_404.
+- #405 (2026-12-28, all three) FREEZE FIX. GETLLAR did memcpy(ls, mem); memcpy(snapshot, ls); clang made the second copy read guest memory again. A PPU store between the two reads was then lost in the SPU's PUTLLC (stale line, fresh snapshot). With #403's lock-free stores: EA's job queue lost its free list, all six job kernels in `stop 0x3FFF` (captured: runs\frz_e1.bin). Older builds: only a store that passed the "line not marked yet" test can hit it, so very rare there, but possible (a candidate for the rare cut-scene freeze of #394). Fix: line_get / line_put / line_same in spu_channels.c, one read into registers. Stress test runs\tools_405\cohtest\t2-t6.cpp: 22 of 22 runs broke before, 15 of 15 (100 million queue operations) fine after. NHL_JQ_TRACE=<lo>-<hi> records every change to a guest range (418B7360-418BEA00 = Legacy's job queue) and stops at the first SPU assert. Backups runs\before_405.
+
+- #406b/c (2026-12-28, all three) SECOND FREEZE (cut-scenes, "No crowd" on). Cause is OUR option: NHL_NO_CROWD=2 returns from UpdateCrowdJob (func_0145AD30), which also empties the 16 crowd characters' instruction lists. A combined update+draw step (010FFDC8) can start a cross-fade; when the game goes back to separate steps nothing empties the lists, each picture adds 97 bytes, 4096 bytes overflow after ~42 pictures and the pose job runs wild. Fix (c): the update runs while a cross-fade is on (`!vm_read32(0x02439A54)`, NHL 15 0x0248A554; tools\nhl_nocrowd_fix.py, hook scripts updated; NHL 14 has no level 2). Safety net (b): tools\nhl_blend_guard.py, a picture without an update does not blend again ([BLEND] line). Tested with forced cross-fades: fix = 4 of 4 end after 1.5 s (counts 4,4,2,0); old = stuck main thread once with count 4 (then a run with count 0 only lasted 70 s). The 650 ms pictures in that capture were my own sampler (callers.py suspending threads), not the game. Correction to #405: that one only fixed the job-queue freeze.
+- #407 (2026-12-28, all three) PPU vector code: runtime\ppu\ppu_vmx_fast.h (inline SSE/FMA, NaN cases go to the exact helper) + tools\nhl_ppu_vmx.py (AFTER every script that matches lifter text) ; checked by tools\nhl_ppu_vmx_test.py (276 statements of 80 kinds bit-identical). tools\nhl_e407.py: raw vector stores through the reservation gate, native guest memmove, indirect-call inline cache (NHL_NO_ICC=1 off), decrementer from the TSC (NHL_NO_TSC=1 off). Legacy A/B 2 rounds: 13.65 -> 12.87 G cycles/s (noise is nearly as large). Backups runs\before_407.
+- #408 (2026-12-28, all three) [null-read] log cap: the counter wrapped after 2^31 reads and the log grew without limit (26 GB in minutes when the game loops on a null pointer).
+
+## #409 / #409b / #410 cheaper drawing (2026-12-28, all three games)
+Scripts, run in this order on a port folder: `tools\nhl_e409.py`, `nhl_e409b.py`, `nhl_e410.py` (all edit rsx_d3d12_backend.c; backups in runs\before_409, before_410).
+- #409: each pixel program is analysed once (FpLay: code, size, hash, where its constants are) and found again by address or first instructions; the pipeline looked up while collecting draws is reused when drawing; upload memory is written with 32-byte moves; repeated pipeline / viewport / table calls are skipped. NHL_FP_LAY=0 = old walk.
+- #409b: the "texture unchanged" test runs before any layout work; textures stable for 8 full checks are sampled in 128 places, with a full check every 8-15 pictures.
+- #410: vertex pieces of 4 KB and up are remembered and not copied again within a picture, or across pictures once unchanged for a while (kept in 4 x 12 MB). NHL_VTX_KEEP=0 = always copy, 2 = full check at each use, counting stale reuses ([GPUVTX] line).
+
+## #411 ring waits, wider skinning (2026-12-28, all three games)
+`tools\nhl_e411.py <port>`; backup runs\before_411.
+- The programs that write drawing commands waited for ring space by reading the decrementer 2400 times: a busy core. nhl_spu_ring_wait (spu_channels.c) pauses briefly three times, then sleeps. NHL_RING_WAIT=0 = old loop, 2 = count.
+- spu_rdch(SPU_RdDec) has a short path.
+- nhl_edge_native.c skins 8 vertexes at a time when normals are needed (about 25% less for that stage; positions-only stays one at a time), and the cull reads the positions from there. Checked against 120 captured segments (runs\edgecorp) and 36 crowd segments: identical to the old native code. bench: edge\bench\bld2.ps1.
+
+## #412 the slow-machine collapse (2026-12-28, all three games)
+`tools\nhl_e412.py <port>`; backup runs\before_412; helper runtime\nhl_spin.h.
+- resv_lock (the lock behind every stwcx/stdcx) waited with `while (*L) YieldProcessor();` and never gave the core away. If the holder was switched out while enough higher-priority threads waited, nothing ran until Windows boosted it: 2.5 s stalls, over and over. Found by holding the game to one core and listing threads that are ready but do not run (runs\tools_405\starve.py).
+- All host spin locks now spin about 1 us, then yield, then sleep.
+- Legacy, match, slow preset (AVX2, no crowd, 30 pictures), one run each: 1 core / 2 threads 4 -> 60 steps/s, 3 threads 22 -> 60; CPU 7.4-9.5 -> about 5 G cycles/s. Tool: runs\tools_405\weak.py (MASKS=3,7).
+## #413 Native Edge index decoder (all three games)
+tools/nhl_e413.py. Stage 5 of the player and crowd vertex programs decoded natively in nhl_edge_native.c. Checked against 252 captured jobs: 0 differences.
+
+## #414 Guest registers as C locals (all three games)
+tools/nhl_ppu_opt.py reads nhl/port/recompiled, writes nhl/port/recompiled_opt; CMake builds the latter (option NHL_PPU_OPT, tools/nhl_e414.py).
+RUN nhl_ppu_opt.py AFTER EVERY CHANGE TO THE LIFTED SOURCES, or the change is not in the exe.
+r0, r3-r12, f0-f13, v0-v19, ctr, cr and callee-saved registers become locals. --poison writes junk into every register the
+analysis calls unneeded: a build made that way (47,392 places) played a Legacy match correctly.
+ppu_vmx_fast.h: the cold NaN paths pass vectors by value, a pointer would pin the locals in memory.
+
+## #415 Guest atomics by counter (all three games)
+tools/nhl_e415.py. A successful stwcx./stdcx. no longer scans every guest thread's context; g_resv_gen[] holds a counter per 16-byte block,
+noted by the lwarx in ctx->reserve_valid. Run after a relift, before nhl_ppu_opt.py.
+
+## #416 ps3_indirect_call_slow kept out of line (all three games)
+
+Measured, Legacy 413a against 416a (slow.py, 4 readings each): 25% clock 37.7 -> 40.6 steps/s, 18% clock 25.0 -> 28.3. Readings overlap a little.
+Whole-process CPU in a match varies about 10% between runs, too much to show this.
+## STOPPED HERE for the night (2026-12-29), resume from this list
+- Legacy: NHLLegacy_417a.exe (packlab) = #409-#416 plus new training data nhl\pgo\leg416.profdata. slow.py 416a -> 417a: 25% clock 42.9 -> 45.0, 18% clock 31.0 -> 33.7 (4 readings each, they overlap). Match picture of 417a not looked at yet.
+- NHL 15 / NHL 14: 416a builds played a match correctly. NHL 15 training is DONE (n15416.profdata, NHL_PGO_USE already set), its 417a build was stopped partway: rerun bld.ps1 417a n15. NHL 14: run "python W\tools\pgo_train.py n14 416 300", set NHL_PGO_USE to nhl\pgo\n14416.profdata, bld.ps1 417a n14. Then test both. Test scripts are backed up in runs\tools_405.
+- Then: one-at-a-time job chain (01E26780, 01DFAD80, 01DE9800, 01E08E00, 01E11780), shader recording of more modes, bug hunt, final test of all three. --poison check done on Legacy only.
+- Zips, GitHub folders and Deck untouched.
+## #417 frozen / white picture after switching modes (12-29, all three games)
+`rsx_d3d12_gpu_blit` took the FIRST off_rt slot whose range covered the source address, using the
+source pitch for the range. After some modes the 64-slot table is full, evictions put the 512x512
+composite at 0x02816C00 in a lower slot than the scene (0x02980000), and the scene copy was skipped
+("skip (scale) ... src RT 0x02816C00 512x512, AA factor 5"). The post chain then kept an old image:
+frozen, then white (Moments Live after NHL 94 / practice / shootout). Now: best layout fit, then
+nearest base below. Repro: another mode, quit, Moments Live. 417a = bad, 418a = good (Legacy seen;
+NHL 15/14 have the same change, built as 418a). Backups `<port>\runs\before_417`.
+Main-thread naps at lr 01403968: only in faceoff/cut-scene/loading stretches, game holds 60 there -> left alone.
+
+## #418 trophies blue / black / white speckle (12-29, all three games, seen fixed in all three)
+Stanley Cup and Conn Smythe reflect `trophy_env`: 128x128 cube, A8R8G8B8 LINEAR (0xA5), 8 levels.
+On disk the levels are packed; in memory the game lays them out for the RSX, where a linear texture has
+ONE pitch: every level's rows are level 0's pitch apart, so a face spans pitch * (h + h/2 + ...) = 130560
+bytes, not 87424. We read five of six faces from the wrong place and never uploaded the small levels.
+Fix in rsx_d3d12_backend.c (`lin_pitch`): linear cubes get level 0's pitch for every level + their mip chain.
+Checked byte for byte: memory dump against the file, 4 faces x 8 levels, 0 wrong. `NHL_CUBEDUMP=1` = write each
+distinct cube as it lies in guest memory to user\cubedump. Repro: S\cup.py / cup15.py / cup14.py (plays a Cup final).
+Not changed: linear 2D textures still upload level 0 only.
+Shader list 1274 -> 1866 pipelines (runs\nhl_shader_list_new2.inc; recordings runs\shrec4*). Added: NHL 94,
+practice, shootout, Moments, Cup final + celebration (all three), player editor, Be a GM, season, Winter Classic.
+Not recorded: Live the Life career games, fights, Customize. HUT/online need EA servers.
+When a copied .inc keeps an old date ninja skips it: touch it.
+Builds: 417a = PGO retrained; 418a = + #417; 421a = + #418; **422a = + new shader list = newest, all three.**
+SPEED, looked at again (tl417 split per step): steps that miss 60 wait ~30 ms on jobs; 13 ms of that with <= 1 SPU
+busy, spread over 14 jobs, none above ~2 ms. Not hotspots (idle waits): 1DB3300@3D8, 1DBF980@2934 (ring waits, #411);
+"job 1E0A280" in the timeline is a stale label, not that job. Channel writes are already inline (#311).
+
+## #419 shader progress bar (12-29, user asked; all three games, 423a, seen in all three)
+libs/video/nhl_shader_bar.inc, called at the end of sc_blit: "PREPARING SHADERS n%" at the bottom of the window, green
+"SHADERS READY" for 4 s once EVERYTHING the preloader started is done (state 6's extra vertex shaders too). Drawn with
+ClearRenderTargetView rectangles: no shader of its own. NHL_PRELOAD_BAR=0 = off. PC: empty cache ~14.5 s, second start 0.6 s.
+Backups runs\before_419.
+DECK, 422a (nhl\runs\deck_1229): run 220447 = old settings (30 cap + frame skip): 30 shown/s. Run 220926 = user switched both
+off: 60 shown/s, game speed 60 steps/s throughout; NEW pictures/s: stretches at 55-60 (t 72-85, 130-135) and stretches at 30
+(t 64-71, 86-91, 148-163, 177-187: each update shown twice). Preload on the Deck: 21.1 s first start, 3.8 s second.
+
+## #420 [PLAY] log line (12-29, Legacy only, boot_main.cpp; 424a, on the Deck)
+Once a second: match state 0x024D9190 + clock block 0x024D21C0..; clock in seconds = 0x024D21D0. State 4 = play (clock not moving = pause menu), 3 = faceoff, 5 = cutscene after a whistle, 10 = intro/transition, 0 = menus/lineups. Checked against 48 pictures. Read with tools\play_fps.py <err.log>.
+
+- 12-29 CORRECTION: [PACE] "update shown" / [HZ] "game" count main-loop updates, NOT different pictures. Pixel test (PC slowed to 30 updates/s, 60 shown, 60 steps): ~60 different, evenly moving pictures/s. The Deck's live play (59.9 shown, 60 steps) is therefore 60 fps; the "new pictures/s" conclusions above, and #340's "distinct fps", are suspect.
+
+- #421 (12-29, issue #19) LAUNCHER: PLAY with 32 teams on and no roster save that has Coachella Valley + Henderson (or 6-bit rights) asks on the Play page: Turn off and play / Play anyway / Cancel. stock_roster.cpp roster_has_32_teams, installer.cpp roster_lacks_32_teams, main.cpp t32_ask; --apply-roster also reports it. Texts fixed: 60 fps option (gameplay already runs at 60), 30 cap, 32 teams (needs a 32-team roster). Tested: 11 roster cases, all 3 buttons. Built in nhl\build_launcher only; not in install_test, dist, GitHub or NHL 15/14. Backup runs\before_421.
+
+- #421 also in the NHL 15 and NHL 14 launchers (12-29; legacy_roster.cpp roster_has_32_teams), with the same texts; backups <port>\runs\before_421; built in nhl\build_launcher only. Pixel test on 423a: live play is 60 different, evenly moving pictures/s in both games.
+- Deck run with hz60 = 1 (12-29, deck_1229\game_20261229_233801, 424a): intros 29.7 -> 55.1 shown/s, cutscenes 39.3 -> 55.5, 0 errors. Cost in live play: loop updates 30.6 -> 20.2/s (low 5), seconds under 57 steps 0 -> 11 of 209, shown 60 -> 75.6 and uneven. Idea: 119.88 vblank only outside live play.
+
+- #425 (12-30) hz60 without the live-play cost: boot_main.cpp nhl_vblank_div. When live play (match state 4) holds < 50 loop updates/s for 3 s, live play gets the 59.94 Hz clock for the rest of the run; menus / intros / cutscenes / faceoffs keep 119.88. Fast PCs never drop. Off with a frame cap; NHL_HZ60_PLAY=1 never drops, 0 at once; log [hz60]. PC at 45 % clock, 424a -> 425a in live play: shown 81.8 -> 60.0, updates 13.9 -> 21.1, seconds under 57 steps 34/103 -> 23/128; full speed unchanged (120 shown). Legacy only, build NHLLegacy_425a.exe in packlab; not on the Deck yet. Backup runs\before_425.
+  425a kept the menus at 30 after quitting a match (the state stays 4); 425b also needs the game clock (0x024D21D0) to have moved in the last 2.5 s. Quit test: live 60, pause 120, menus after quitting 60. Use 425b.
+  Deck run 12-30 (425b, hz60 on, one period, log in nhl\runs\deck_1230): live play 62.5 shown, 60.0 steps, 1 of 255 s under 57, updates 29.6; cutscenes 58.0, faceoffs 62.8, intros 53.4; 0 errors.
+  #425 in NHL 15 and NHL 14 (12-30, builds NHL15_425b / NHL14_425b in packlab, backups port\runs\before_425): same code, plus the #420 [PLAY] log line. Found by a memory scan (fst.py / fan.py): NHL 15 state 0x02529B90, clock 0x02522BD0; NHL 14 state 0x0249FAD8, clock 0x024A6E60; same state numbers as Legacy (4 play, 3 faceoff, 5 cutscene, 10 intro, 0 menus). PC at 45 % clock, live play in the new build: NHL 15 60.7 shown, 28.3 updates, 4 of 71 s under 57 steps; NHL 14 60.8, 23.8, 10 of 64. Old 423a (whole slowed stretch): 76.9 / 14.5 / 31 of 105 and 83.9 / 17.5 / 23 of 104. Full speed 120 as before, menus after quitting 60, 0 errors. Not on a Deck.
+  Deck runs 12-30 (425b, hz60 on, no cap / skip, one period each; logs port\runs\deck_1230): NHL 15 live play 62.4 shown, 60.0 steps, cutscenes 59.6, intros 54.9; NHL 14 60.6 shown, 60.0 steps, cutscenes 56.2, intros 53.4; 0 errors. First-start preload 68 s / 63 s (Legacy 21 s), second start 2.8 s. Quit to menu still not seen on a Deck (all runs ended in the intermission).
+
+- #426 (2026-12-30, all three launchers) Low-end PC preset without Skip repeated frames. Same match, slowed clock (35 / 25 / 18 %), pictures shown and steps/s: cap + skip 22 / 5 / 6 at 59 / 46 / 32; cap only 30 / 30 / 30 at 60 / 47 / 29; neither 59 / 51 / 37 at 51 / 37 / 26. Installs that still had the old pair get skip switched off once (low_end_ver).
+- #427 (2026-12-30, all three launchers) Team Pack Editor on a stock install: the game writes the editor's lists when it loads a roster save, and a stock install has none. Opening the editor from the launcher now leaves tools\team_pack_editor_used.txt, and PLAY then places the stock roster as a save. The released editor page has no game pictures and no players in it (tools/editor_release.py).
+- Release 1.1.0 (2026-12-30): NHL Legacy, NHL 15 and NHL 14, builds *_110.

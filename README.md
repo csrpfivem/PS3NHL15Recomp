@@ -28,7 +28,7 @@ Join our discord! https://discord.gg/UU9bpt4Qmx
 
 ### Playing
 - **Full matches, menus, saves and rosters**, running natively on Windows 10/11 x64.
-- **Steam Deck support** (via Proton), with the Low-end PC preset.
+- **Steam Deck support** (via Proton): a full period at 60 fps and full game speed in our test (v1.1.0).
 - **Movies**: the game's VP6 videos are decoded on the host through an FFmpeg bridge.
 - **Mods and roster packs**: drop a mod's `.zip`, folder or file on the launcher.
   Mods are applied in priority order, so the game's files are never modified.
@@ -50,8 +50,10 @@ Join our discord! https://discord.gg/UU9bpt4Qmx
   Native by tanji).
 
 ### Teams, leagues and rosters (launcher **GAME PATCH** page)
-- **More jersey slots**: rosters hold 1000 jerseys instead of 749. Normal rosters stay normal
+- **More jersey slots**: rosters hold 10,000 jerseys instead of 749. Normal rosters stay normal
   size (they still work on RPCS3 and a PS3).
+- **Two-Line Pass** rule: EA's hidden setting is back on the Rules page (off by default)
+- **Scorebug mods** can show shots and scorers and set their own hide area: [docs/SCOREBUG_MODS.md](docs/SCOREBUG_MODS.md)
 - **32 teams**: Puck Peak's 32-team patch for NHL Legacy, rebuilt for NHL 15's code
   (`tools/nhl15_t32_patch.py`). Seattle and Vegas play in Season and Be a GM, with the real NHL
   and AHL calendar of a season you choose (2021-22 to 2026-27). Your roster is converted as it
@@ -61,14 +63,17 @@ Join our discord! https://discord.gg/UU9bpt4Qmx
 - **New leagues and teams for modders**: league ids 22-31 are free.
   - A **team pack** mod adds a league and its teams from a text file, with its own players
     and logos.
+  - **Team Pack Editor**: a page that makes a pack without writing any files by hand
+    (`tools/team_pack_editor.html`, or *Make a team pack* in the launcher's MODS): teams,
+    colours, logos, arena, ice, schedule, playoffs, players with their ratings, faces and
+    gear. *Save pack* gives a `.zip` to drop on the launcher.
   - Pack leagues play in Play Now and in **Season**: generated schedule, conferences and
     divisions, standings, playoffs.
   - Teams need no borrowed club: a team with only a colour gets plain uniforms, helmets,
     gloves and placeholder logos.
   - The examples are a 23-club KHL and an invented 16-club league in
     [examples/teampacks](examples/teampacks/); the guide is
-    [docs/TEAMPACKS.md](docs/TEAMPACKS.md) (written for NHL Legacy; NHL 15's custom team
-    slots start at 216 instead of 222).
+    [docs/TEAMPACKS.md](docs/TEAMPACKS.md).
 
 ### Graphics options (beyond the PS3)
 | Option | Choices |
@@ -83,13 +88,13 @@ Join our discord! https://discord.gg/UU9bpt4Qmx
 
 ### Performance options
 - **Presets**: *Default quality* and *Low-end PC* (30 fps cap, 720p, light settings).
-- **Fast player geometry**: a native replacement for the game's SPU "Edge" geometry jobs,
-  for 4-core and older CPUs.
+- **Shader preloading** (v1.1.0): the first start prepares the shaders a normal session needs
+  (about 15 s on a fast PC, 20 to 70 s on a Steam Deck), with a progress bar. The repository lists
+  fingerprints only; the shaders come from the player's own copy.
 - **Frame cap at 30** and **No crowd**, both for slow CPUs.
-- **Skip repeated frames** (part of the Low-end preset): the GCM flip gate only opens after
-  the game's main loop has produced a new update, so a CPU that is slightly too slow no longer
-  spends its time redrawing the same state. When the machine cannot hold the cap it locks to a
-  steady lower rate (20, or 15) instead of alternating between them.
+- **Skip repeated frames**: draws only when the game's main loop has produced a new update. On very
+  slow PCs that can be a few pictures a second, so it is no longer part of the Low-end preset
+  (v1.1.0); try the 30 cap first.
 
 ### Game options
 - **Skip the intro**: goes straight to the main menu (ported from Puck Peak's RPCS3 patch for
@@ -110,6 +115,9 @@ Join our discord! https://discord.gg/UU9bpt4Qmx
 - **Direct3D 12 RSX renderer**: it translates the game's vertex/fragment programs to HLSL,
   emulates the RSX surfaces, and adds native-resolution rendering and MSAA.
 - **CPU performance work**:
+  - (v1.1.0) guest registers kept as C locals, crowd and player geometry in native code, cheaper
+    draw-call translation, inline vector code, optimised and paired SPU steps, and spin locks that
+    give their core away (matches crawled on 1-2 core machines before);
   - profile-guided optimisation (PGO; NHL 15's own profile ships in `nhl/pgo/`);
   - x86-64-v3/FMA code generation;
   - dead-flag elimination on the lifted PPU code;
@@ -146,7 +154,7 @@ nhl/port/                     the NHL project: CMake, boot/HLE glue, VP6 bridge,
 nhl/port/handwritten/         hand-written files copied into the lifted code (ppu_recomp.h preamble, nhl_tid.h)
 nhl/launcher/                 NHLLauncher: installer, settings, mods, Legacy roster converter, bug report
                               (Dear ImGui + D3D11)
-nhl/pgo/nhl15_363.profdata    PGO profile used for release builds
+nhl/pgo/n15416.profdata       PGO profile used for release builds
 nhl/t32/                      Puck Peak's 32-team patch words for Legacy (t32_patch.json), the NHL 15 version
                               (t32_patch_nhl15.json), and the NHL / AHL schedules built into the exe
 nhl/extras/                   an RPCS3 patch for rosters with more than 749 jerseys
@@ -170,7 +178,7 @@ Not included (you generate these yourself from your own copy of the game):
 
 | File | What it is |
 |---|---|
-| [docs/notes/LOCAL_PATCHES.md](docs/notes/LOCAL_PATCHES.md) | Every change made to ps3recomp and the lifted code, numbered (#1-#363), with the reason for each. #1-#350 are shared with NHL Legacy Native; the NHL 15 work follows |
+| [docs/notes/LOCAL_PATCHES.md](docs/notes/LOCAL_PATCHES.md) | Every change made to ps3recomp and the lifted code, numbered (#1-#427), with the reason for each. #1-#350 are shared with NHL Legacy Native; the NHL 15 work follows |
 | [docs/notes/NEXT_STEPS.md](docs/notes/NEXT_STEPS.md) | The NHL Legacy working log: every investigation, test run and result, in order |
 | [docs/notes/FEASIBILITY.md](docs/notes/FEASIBILITY.md) | The first study of whether a static recomp was possible |
 | [docs/notes/SPU_RECON.md](docs/notes/SPU_RECON.md) | How the game's SPU Job Manager, stage-0 loader and programs are laid out |

@@ -941,3 +941,49 @@ std::string pack_roster_save(Db& T, const std::vector<uint8_t>& lay, std::vector
     return "";
 }
 }  // namespace
+
+int roster_has_32_teams(const fs::path& sys_data)
+{
+    std::vector<uint8_t> f;
+    if (FILE* fp = _wfopen(sys_data.c_str(), L"rb")) {
+        fseek(fp, 0, SEEK_END);
+        const long n = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        f.resize(n > 0 ? (size_t)n : 0);
+        if (!f.empty() && fread(f.data(), 1, f.size(), fp) != f.size()) f.clear();
+        fclose(fp);
+    }
+    if (f.size() < 0x32) return -1;
+    const size_t clen = (size_t)f[0x2C] | (size_t)f[0x2D] << 8 | (size_t)f[0x2E] << 16 | (size_t)f[0x2F] << 24;
+    Db D;
+    if (clen == 0 || clen > f.size() - 0x30 || !inflate_all(&f[0x30], clen, D.d, f.size()) || !parse_db(D)) return -1;
+
+    struct Bits { uint32_t off = 0, bits = 0; };
+    auto field = [](const Table& t, const char* name) {
+        for (const Field& f : t.fields) if (f.name == name) return Bits{ f.bitoff, f.bits };
+        return Bits{};
+    };
+    const Table *teams = D.find("ttOk"), *players = D.find("cPbu");
+    if (!teams || !players) return -1;
+    if (field(*players, "WBbd").bits >= 6) return 1;   // the 32-team game's own saves
+    const Bits on = field(*teams, "NYKk"), abbr = field(*teams, "nnsx"), art = field(*teams, "RPbr"), full = field(*teams, "JkmY");
+    for (const Bits& x : { on, abbr, art, full })
+        if (x.bits == 0 || (size_t)x.off + x.bits > (size_t)teams->recb * 8) return -1;
+    auto str = [&](uint32_t r, Bits x) {
+        const char* p = (const char*)&D.d[teams->rows_at + (size_t)r * teams->recb + x.off / 8];
+        return std::string(p, strnlen(p, x.bits / 8));
+    };
+    bool cv = false, hn = false;
+    for (uint32_t r = 222; r < std::min<uint32_t>(252, teams->cnt); r++) {
+        const uint8_t* row = &D.d[teams->rows_at + (size_t)r * teams->recb];
+        bool used = false;
+        for (uint32_t b = on.off; b < on.off + on.bits; b++) used |= (row[b >> 3] >> (7 - (b & 7))) & 1;
+        if (!used) continue;
+        const std::string a = str(r, abbr), g = str(r, art), n = str(r, full);
+        auto is = [&](const char* x) { return a == x || g == x; };
+        auto has = [&](const char* x) { return n.find(x) != std::string::npos; };
+        cv |= is("CV") || is("CVF") || is("CVB") || has("Firebirds") || has("Coachella");
+        hn |= is("HEN") || is("HSK") || has("Silver Knights") || has("Henderson");
+    }
+    return cv && hn ? 1 : 0;
+}

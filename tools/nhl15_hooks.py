@@ -124,7 +124,7 @@ HOOKS = [
         "before_func": 'extern "C" int nhl_no_crowd(int);   /* [NHL-NOCROWD] */',
         "edits": [
             ("void func_01492550(ppu_context* ctx) {",
-             "        if (nhl_no_crowd(2)) return;   /* [NHL-NOCROWD] hand-added: crowd rigs stop animating, LOCAL_PATCHES #294 / #359 */"),
+             "        if (nhl_no_crowd(2) && !vm_read32(0x0248A554u)) return;   /* [NHL-NOCROWD] #406c: not during a cross-fade. hand-added: crowd rigs stop animating, LOCAL_PATCHES #294 / #359 */"),
         ],
     },
 ]

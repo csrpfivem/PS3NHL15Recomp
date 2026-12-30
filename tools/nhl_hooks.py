@@ -1,4 +1,4 @@
-﻿"""Re-applies the port's hand hooks to freshly lifted code in nhl/port/recompiled.
+"""Re-applies the port's hand hooks to freshly lifted code in nhl/port/recompiled.
 
 A relift (ppu_lifter.py) regenerates every ppu_recomp_*.cpp and drops anything added by hand.
 This script puts the hooks the port depends on back, anchored on function/label names (which
@@ -194,7 +194,7 @@ def _snap(st): return "nhl_edge_snap((const void*)ctx, ctx->ls, %d); " % st
 def _native(st): return " if (nhl_edge_native((void*)ctx, ctx->ls, %d)) SPU_RET(ctx);" % st
 EDGE_HOOKS = {0x968: "nhl_edge_mark(1);", 0x22F0: _snap(2) + "nhl_edge_mark(2);",
               0xA048: _snap(3) + "nhl_edge_mark(3);" + EDGE_SKIP + _native(3),
-              0xA0F8: _snap(4) + "nhl_edge_mark(4);" + EDGE_SKIP + _native(4), 0x7010: _snap(5) + "nhl_edge_mark(5);" + EDGE_SKIP,
+              0xA0F8: _snap(4) + "nhl_edge_mark(4);" + EDGE_SKIP + _native(4), 0x7010: _snap(5) + "nhl_edge_mark(5);" + EDGE_SKIP + _native(5),
               0x5C08: _snap(6) + "nhl_edge_mark(6); if (nhl_edge_skip()) { ctx->gpr[3]._u32[0] = 0; SPU_RET(ctx); }" + _native(6),
               0x2DB0: _snap(7) + "nhl_edge_mark(7);", 0x2A00: _snap(8) + "nhl_edge_mark(8);",
               0x4C70: _snap(9) + "nhl_edge_mark(9);" + _native(9), 0x2BC0: _snap(10) + "nhl_edge_mark(10);",

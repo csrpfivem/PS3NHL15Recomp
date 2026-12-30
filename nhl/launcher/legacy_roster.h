@@ -31,3 +31,8 @@ std::string fit_roster_nhl15(const std::vector<uint8_t>& in, const std::vector<s
 // pack teams / 32 teams / more leagues to a roster as it loads one; with no roster save it plays
 // nhlng.db as is, so the launcher places this one. Returns "" or an error.
 std::string stock_roster_save(const std::vector<std::filesystem::path>& nhlng_bigs, std::vector<uint8_t>& out);
+
+// #421: can the 32-team game convert this roster save (SYS-DATA)? The same test as the game's
+// t32_convert (nhl_t32_roster.cpp): already a 32-team roster, or Coachella Valley and Henderson
+// among its custom teams. 1 yes, 0 no (its slots 30 / 31 are the All-Star teams), -1 unreadable.
+int roster_has_32_teams(const std::filesystem::path& sys_data);

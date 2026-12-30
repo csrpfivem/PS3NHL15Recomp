@@ -51,6 +51,7 @@ extern "C" int nhl_t32_k = 11;
 extern "C" {
 extern int (*ps3_fs_guest_override)(const char* guest, char* out, size_t cap);
 void ps3_fs_translate(const char* guest, char* out, size_t cap);
+extern int nhl_stock_edits, nhl_equip_more;                                /* #377 blocks for the game's own teams */
 extern int nhl_teampacks_on;                                               /* #333 */
 int nhl_teampack_art_override(const char* guest, char* out, size_t cap);   /* #333 */
 const char* cellSaveData_get_root(void);
@@ -354,7 +355,7 @@ void build_league_files()
     nhlr_fix_crcs(fitted, fsize);
     g_depths = depths;
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path(ec) / "NHLLegacy_t32";
+    const fs::path dir = fs::temp_directory_path(ec) / "NHL15_t32";
     fs::create_directories(dir, ec);
     g_meta_path = (dir / "nhlng-meta.xml").string();
     g_db_path = (dir / "nhlng.db").string();
@@ -377,9 +378,10 @@ bool ends_with(const char* s, const char* suf)
     return a >= b && _stricmp(s + a - b, suf) == 0;
 }
 
+int nhl_art_on = 0;   /* [NHL-377] pictures for the game's own teams, or the NHL 13 fights' file, without a team pack */
 int league_override(const char* guest, char* out, size_t cap)
 {
-    if (nhl_teampacks_on && nhl_teampack_art_override(guest, out, cap)) return 1;   /* #333 pack teams' in-game art */
+    if ((nhl_teampacks_on || nhl_art_on) && nhl_teampack_art_override(guest, out, cap)) return 1;   /* #333 pack teams' in-game art */
     if (!(nhl_t32_on || nhl_more_leagues || nhl_more_teams) || strncmp(guest, "/dev_hdd0/game/", 15) != 0) return 0;
     const bool meta = ends_with(guest, "/USRDIR/db/nhlng-meta.xml"), db = ends_with(guest, "/USRDIR/db/nhlng.db");
     if (!meta && !db) return 0;
@@ -456,6 +458,7 @@ extern "C" uint32_t nhl_league_names_va = 0, nhl_league_map_va = 0;
 extern "C" int nhl_league_trace;
 extern "C" int nhl_teampacks_on;                                   /* #333 nhl_roster.cpp: a team pack is installed */
 extern "C" const char* nhl_teampack_league_name(unsigned id);
+extern "C" int nhl_teampack_league_code(unsigned id);   /* [#375] its league logo's file number */
 
 /* [#332] The Play Now cycler's league name (func_002BE360, ppu_recomp_025): the game looks the
  * league's name up as a text key, which a new league does not have (lgplay5: blank). For 22..31
@@ -510,6 +513,7 @@ static void league_tables_build()
             name = str + (i - kGameLeagues) * 32;
             memset(vm_base + name, 0, 32);
             memcpy(vm_base + name, names[i].c_str(), std::min<size_t>(names[i].size(), 31));
+            code = (uint32_t)nhl_teampack_league_code(i);
         }
         t32::put_be32(vm_base + tab + i * 4, name);
         t32::put_be32(vm_base + map + i * 4, code);
@@ -675,6 +679,12 @@ extern "C" void nhl_more_leagues_boot(void)
 extern "C" void nhl_more_teams_boot(void)
 {
     const char* e = getenv("NHL_MORE_TEAMS");
+    const char* fights = getenv("NHL_OLD_FIGHTS");
+    if (nhl_stock_edits || (fights && *fights == '1')) { t32::nhl_art_on = 1; ps3_fs_guest_override = league_override; }   /* [NHL-377] */
+    if (nhl_equip_more && (!e || *e != '1') && !nhl_teampacks_on) {   /* [NHL-377] a pack raises it below */
+        if (t32::be32(vm_base + 0x01B18468u) == 122 && t32::be32(vm_base + 0x01B18468u + 4) == 6000) t32::put_be32(vm_base + 0x01B18468u + 4, nhl_equip_cap);
+        else { nhl_equip_more = 0; printf("[boot] glove / helmet colours: room table not as expected, no rows added\n"); }
+    }
     if ((!e || *e != '1') && !nhl_teampacks_on) return;
     /* [NHL 15] its room table 0x01B18388: {28, 246} / {29, 246} at 0x01B183F0 / F8, {122, 6000} at 0x01B18468 */
     const bool g15 = t32::be32(vm_base + 0x01B18470u) == 123 && t32::be32(vm_base + 0x01B183F0u) == 28;

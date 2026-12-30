@@ -8,7 +8,7 @@ The port reads blocks like this from any USRDIR/teampacks/*.ini (see docs/TEAMPA
     logo  = 255, 255, 255
 
 This tool reads the roster the game loaded last (the port writes it unpacked to
-%TEMP%\\NHLLegacy_t32\\roster_loaded.db every time a roster loads: start the game once first) and writes
+%TEMP%\\NHL15_t32\\roster_loaded.db every time a roster loads: start the game once first) and writes
 one block per setup each team has, with that roster's colours, so you only edit values. Running it
 again over an existing file keeps every colour you changed and every block you added.
 
@@ -96,7 +96,7 @@ def read_ini(path):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) == 1:
-        args.insert(0, os.path.join(os.environ.get("TEMP", "."), "NHLLegacy_t32", "roster_loaded.db"))
+        args.insert(0, os.path.join(os.environ.get("TEMP", "."), "NHL15_t32", "roster_loaded.db"))
         if not os.path.exists(args[0]):
             sys.exit(f"{args[0]} not found: start the game once (it writes the loaded roster there), then run this again")
     if len(args) != 2:
@@ -123,7 +123,7 @@ def main():
     old = read_ini(out)
     used = set()
     seen = {}                                              # jersey id -> the name the game showed (the port notes them)
-    sp = os.path.join(os.environ.get("TEMP", "."), "NHLLegacy_t32", "jersey_names_seen.txt")
+    sp = os.path.join(os.environ.get("TEMP", "."), "NHL15_t32", "jersey_names_seen.txt")
     if os.path.exists(sp):
         for line in open(sp, encoding="utf-8", errors="replace"):
             if " = " in line:

@@ -13,10 +13,10 @@ The port reads blocks like this from any USRDIR/teampacks/*.ini (see docs/TEAMPA
     color1     = 221, 155, 38     ; the team colours, R, G, B (0-255)
     color2     = 35, 31, 32
 
-Text values come from what the game showed (the port notes them in %TEMP%\\NHLLegacy_t32\\team_text_seen.txt
+Text values come from what the game showed (the port notes them in %TEMP%\\NHL15_t32\\team_text_seen.txt
 as menus show them); a text the game has not shown yet stays empty (= the game's own), with the roster's
 value in a comment. Conference, division and colours come from the roster the game loaded last
-(%TEMP%\\NHLLegacy_t32\\roster_loaded.db). Running it again keeps every value you set and fills empty texts
+(%TEMP%\\NHL15_t32\\roster_loaded.db). Running it again keeps every value you set and fills empty texts
 the game has shown since.
 
     python nhl_teams_ini.py <out.ini> [--all]               (--all: every team, not only the NHL)
@@ -37,7 +37,7 @@ KEYS = ["city", "name", "abbr", "line1", "line2", "conference", "division", "col
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    tmp = os.path.join(os.environ.get("TEMP", "."), "NHLLegacy_t32")
+    tmp = os.path.join(os.environ.get("TEMP", "."), "NHL15_t32")
     if len(args) == 1:
         args.insert(0, os.path.join(tmp, "roster_loaded.db"))
         if not os.path.exists(args[0]):

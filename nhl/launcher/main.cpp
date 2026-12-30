@@ -230,7 +230,7 @@ struct App {
     std::thread worker;
     bool fullscreen = true, vrr = true, hz60 = false;   // hz60: #256
     bool cap30 = false;       // [video] frame_cap = 30 (#267)
-    bool edge_native = false; // [video] edge_native = 1 (#293)
+    bool edge_native = true;  // [video] edge_native = 1 (#293)
     bool no_crowd = false;    // [video] no_crowd = 2 (#295)
     bool frame_skip = false;  // [video] frame_skip = 1 (#342 -> GCM_FLIP_ON_TICK, #340)
     bool ice_bounce = true;   // [video] ice_bounce = 0 turns it off (#298)
@@ -247,6 +247,7 @@ struct App {
     int shadow = 1, fx = 2;   // indices into kShadow / kFx (#254)
     std::string status;       // home-screen message
     bool crashed = false;     // status is about a game crash: offer the report
+    bool t32_ask = false;     // #421: PLAY stopped, 32 teams is on and the roster has no Seattle / Vegas
     std::string last_log;     // err log of the latest run
     std::string trax_err;     // #318: why the EA Trax songs could not be added at the last PLAY
     bool game_running = false;
@@ -351,9 +352,10 @@ struct App {
         vrr = ini.get("video", "vrr", "1") != "0";
         hz60 = ini.get("video", "hz60", "0") == "1";
         cap30 = ini.get("video", "frame_cap", "0") == "30";
-        edge_native = ini.get("video", "edge_native", "0") == "1";
         no_crowd = ini.get("video", "no_crowd", "0") != "0";
         frame_skip = ini.get("video", "frame_skip", "0") == "1";
+        // #426: the Low-end preset up to 1.0.x also turned this on. Off once, for installs that still have that pair.
+        if (cap30 && frame_skip && ini.get("video", "low_end_ver", "1") == "1") frame_skip = false;
         ice_bounce = ini.get("video", "ice_bounce", "1") != "0";
         skip_intro = ini.get("game", "skip_intro", "0") == "1";
         jersey_cap = ini.get("game", "jersey_cap", "1") != "0";
@@ -395,6 +397,7 @@ struct App {
         ini.set("video", "edge_native", edge_native ? "1" : "0");
         ini.set("video", "no_crowd", no_crowd ? "2" : "0");
         ini.set("video", "frame_skip", frame_skip ? "1" : "0");
+        ini.set("video", "low_end_ver", "2");
         ini.set("video", "ice_bounce", ice_bounce ? "1" : "0");
         ini.set("game", "skip_intro", skip_intro ? "1" : "0");
         ini.set("game", "jersey_cap", jersey_cap ? "1" : "0");
@@ -415,20 +418,20 @@ struct App {
     void preset_low()
     {
         cap30 = true; hz60 = false; rscale = 1; shadow = 0; fx = 0;
-        msaa = 0; aniso = 0; edge_native = kSpeedOptions; frame_skip = true;   // [NHL15-359]
+        msaa = 0; aniso = 0; frame_skip = false;   // #426: the cap alone is as fast, and stays at 30 pictures
     }
     void preset_default()
     {
         cap30 = false; hz60 = false; rscale = 0; shadow = 1; fx = 2;
-        msaa = 2; aniso = 4; edge_native = false; no_crowd = false; frame_skip = false;
+        msaa = 2; aniso = 4; no_crowd = false; frame_skip = false;
     }
     const char* preset_name() const
     {
-        if (!cap30 && !hz60 && rscale == 0 && shadow == 1 && fx == 2 && msaa == 2 && aniso == 4 && !edge_native && !no_crowd
+        if (!cap30 && !hz60 && rscale == 0 && shadow == 1 && fx == 2 && msaa == 2 && aniso == 4 && !no_crowd
             && !frame_skip)
             return "Default quality";
-        if (cap30 && !hz60 && rscale == 1 && shadow == 0 && fx == 0 && msaa == 0 && aniso == 0 && edge_native == kSpeedOptions &&
-            frame_skip)
+        if (cap30 && !hz60 && rscale == 1 && shadow == 0 && fx == 0 && msaa == 0 && aniso == 0 &&
+            !frame_skip)
             return "Low-end PC";
         return "Custom";
     }
@@ -544,8 +547,10 @@ struct App {
         install_seen_done = false;
     }
 
-    void play()
+    // t32_ok: play even if the roster has no Seattle / Vegas for 32 teams (#421)
+    void play(bool t32_ok = false)
     {
+        t32_ask = false;
         const fs::path exe = install / kGameExeW, logs = install / "logs";
         std::error_code ec;
         crashed = false;
@@ -574,6 +579,12 @@ struct App {
                 status = "Could not switch rosters: " + err;
                 return;
             }
+        if (kRosters && team32 && !t32_ok && roster_lacks_32_teams(install.wstring())) {   // #421
+            status.clear();
+            set_page(kPlay, ui::gamepad());
+            t32_ask = focus_req = true;
+            return;
+        }
         fs::create_directories(logs, ec);
         // One log pair per run (game_<date>_<time>), so an earlier session's crash
         // is not overwritten by the next PLAY.
@@ -614,6 +625,7 @@ struct App {
         p = (p + kPages) % kPages;
         if (!kPatchPage && p == kPatch) p =(p + (p > page ? 1 : kPages - 1)) % kPages;   // [NHL 15] no Game Patch page
         if (p == page) return;
+        t32_ask = false;
         page = p;
         page_t = 0.0f;
         focus_req = by_pad;
@@ -858,6 +870,34 @@ void draw_play(App& app, ImVec2 o, float W, float H)
     mp.x += ui::text_size(ui::F.body_b, px(17), "Installed").x;
     ui::text(d, ui::F.body, px(17), mp, ui::kDim, meta.c_str());
 
+    if (app.t32_ask) {   // #421, in PLAY's place
+        const float tw = std::min(px(640), W - px(144));
+        ImGui::SetCursorScreenPos(at(72, 396));
+        status_line("This roster has no Seattle or Vegas", "", tw);
+        ImGui::SetCursorScreenPos(ImVec2(o.x + px(100), ImGui::GetCursorScreenPos().y + px(2)));
+        ui::para(ui::F.body, 16, ui::kFg,
+                 "32 teams is on, but your roster was made for 30 teams, so two All-Star teams would take their "
+                 "places. Turn 32 teams off, or pick a 32-team roster under MODS. Season, Be a GM and Be a Pro saves "
+                 "made with 32 teams on need it on to load.", tw - px(28));
+        ImGui::SetCursorScreenPos(ImVec2(o.x + px(72), ImGui::GetCursorScreenPos().y + px(12)));
+        app.focus_here();
+        const bool off = ui::button("Turn off and play", px(210, 50), ui::Btn::Primary);
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine(0, px(14));
+        const bool keep = ui::button("Play anyway", px(170, 50));
+        ImGui::SameLine(0, px(14));
+        if (ui::button("Cancel", px(130, 50))) { app.t32_ask = false; app.focus_req = ui::gamepad(); }
+        if (off) {
+            app.team32 = false;
+            app.save_video();
+            if (app.status.empty()) app.play();   // not when the setting could not be saved
+            else { app.team32 = true; app.t32_ask = false; }
+        } else if (keep) {
+            app.play(true);
+        }
+        return;
+    }
+
     ImGui::SetCursorScreenPos(at(72, 404));
     app.focus_here();
     ImGui::BeginDisabled(app.game_running || app.mod_busy);   // a mod install would race PLAY's mod compose
@@ -903,11 +943,8 @@ void draw_graphics(App& app, float cw)
     ImGui::SameLine(0, px(14));
     if (ui::tile("Low-end PC", "30 fps, 720p, the lightest load", strcmp(app.preset_name(), "Low-end PC") == 0,
                  ImVec2(tw, px(84)),
-                 kSpeedOptions ? "30 fps cap, 720p, PS3 shadows and effects, no MSAA or anisotropic filtering, fast player "
-                                 "geometry, skip repeated frames. If a weak GPU still struggles, try 480p or 360p under "
-                                 "Render resolution."
-                               : "30 fps cap, 720p, PS3 shadows and effects, no MSAA or anisotropic filtering, skip repeated "
-                                 "frames. If a weak GPU still struggles, try 480p or 360p under Render resolution."))
+                 "30 fps cap, 720p, PS3 shadows and effects, no MSAA or anisotropic filtering. "
+                 "If a weak GPU still struggles, try 480p or 360p under Render resolution."))
         { app.preset_low(); changed = true; }
 
     ui::section("DISPLAY");
@@ -917,26 +954,23 @@ void draw_graphics(App& app, float cw)
                               "FreeSync / G-SYNC. Turn VRR off on a fixed-refresh screen.", cw);
     changed |= ui::toggle_row("60 fps menus and cutscenes", &app.hz60,
                               "Menus, intros and cutscenes run at 60 instead of 30, and matches feel more responsive. "
-                              "Gameplay itself stays at the game's 30 Hz. Best with VRR or a 120 Hz+ screen.", cw);
+                              "Gameplay already runs at 60 with this off. Best with VRR or a 120 Hz+ screen.", cw);
 
     ui::section("PERFORMANCE");
     changed |= ui::toggle_row("Cap the frame rate at 30", &app.cap30,
-                              "For slow CPUs. The game logic runs at 30 anyway; in matches it draws extra frames in "
-                              "between. Capping frees CPU time on 4-core / older CPUs (Steam Deck). Applies when you "
-                              "press PLAY.", cw);
+                              "For slow CPUs. Matches show 30 pictures a second instead of 60, and a PC that runs matches "
+                              "in slow motion gets more speed. A Steam Deck does not need it. "
+                              "Applies when you press PLAY.", cw);
     if (kSpeedOptions) {   // [NHL15-359] NHL 15 hooks: tools/nhl15_hooks.py EDGE / NOCROWD
-    changed |= ui::toggle_row("Fast player geometry", &app.edge_native,
-                              "For slow CPUs. Prepares the player models with much faster code, for more speed in "
-                              "matches on 4-core / older CPUs (Steam Deck). Applies when you press PLAY.", cw);
     changed |= ui::toggle_row("No crowd", &app.no_crowd,
                               "For slow CPUs. Removes the fans and their seats from the arena for more speed in "
                               "matches, and most of all in the crowd shots before a game. The stands look empty. "
                               "Applies when you press PLAY.", cw);
     }
     changed |= ui::toggle_row("Skip repeated frames", &app.frame_skip,
-                              "For CPUs that are a little too slow (Steam Deck). The game only draws a frame when it has "
-                              "something new to show, so matches that ran slightly slow reach full speed and look "
-                              "smoother. No effect on fast PCs. Applies when you press PLAY.", cw);
+                              "For slow CPUs. The game only draws when it has something new to show. On a very slow PC "
+                              "that can be just a few pictures a second, so try the 30 cap first. No effect on fast PCs. "
+                              "Applies when you press PLAY.", cw);
 
     ui::section("QUALITY");
     static const std::vector<const char*> scale = labels_of(kScale), shadow = labels_of(kShadow), fx = labels_of(kFx),
@@ -987,14 +1021,15 @@ void draw_patch(App& app, float cw)
 
     ui::section("TEAMS AND ROSTERS");
     changed |= ui::toggle_row("More jersey slots", &app.jersey_cap,
-                              "Rosters hold 1000 jerseys instead of 749. Your roster files stay the normal size and "
+                              "Rosters hold 10000 jerseys instead of 749. Your roster files stay the normal size and "
                               "keep working on RPCS3 and a PS3, unless you go past 749 jerseys (that roster then "
                               "needs the matching RPCS3 patch). Applies when you press PLAY.", cw);
     changed |= ui::toggle_row("32 teams (Puck Peak)", &app.team32,
                               "Puck Peak's 32-team patch built in: Seattle and Vegas in Season and Be a GM, and the "
-                              "real calendar of the chosen season. Your roster is converted as it loads (Seattle and "
-                              "Vegas in slots 30 / 31, Coachella Valley and Henderson as custom teams). Season and Be a "
-                              "GM saves made with it need it on. Applies when you press PLAY.", cw);
+                              "real calendar of the chosen season. Needs a roster that already has them (Seattle and "
+                              "Vegas in slots 30 / 31, Coachella Valley and Henderson as custom teams); the game's "
+                              "original roster does not. Season and Be a GM saves made with it need it on. Applies "
+                              "when you press PLAY.", cw);
     static const char* const t32_seasons[] = { "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27" };
     changed |= ui::choice_row("32 teams: season", &app.team32_season, t32_seasons, 6,
                               "The season the game shows with 32 teams on: the year in the menus, players' ages and "
@@ -1260,6 +1295,17 @@ void draw_mods(App& app, float cw)
     if (ui::button("Open mods folder", px(180, 46))) open_folder(app.install / "mods");
     ImGui::SameLine(0, px(12));
     if (ui::button("Refresh", px(110, 46))) app.mods_dirty = true;
+    {   /* [NHL-375] leagues and teams of your own: a page in the browser that saves a mod zip */
+        std::error_code tec;
+        const fs::path ed = app.install / "tools" / "team_pack_editor.html";
+        if (fs::is_regular_file(ed, tec)) {
+            ui::gap(10);
+            if (ui::button("Make a team pack", px(190, 46))) {
+                write_editor_pack(app.install.wstring(), "");
+                open_folder(ed);
+            }
+        }
+    }
     ui::gap(10);
 
     std::string label, msg;
@@ -1320,6 +1366,22 @@ void draw_mods(App& app, float cw)
                                                "edits to each roster are kept when you switch.", cw - px(54))) {
                 app.roster = use ? m.name : "";
                 set_active_roster(app.install.wstring(), app.roster);
+            }
+        }
+        if (m.teampack) {   // #379: open this mod's team pack in the editor
+            std::error_code tec;
+            const fs::path ed = app.install / "tools" / "team_pack_editor.html";
+            if (fs::is_regular_file(ed, tec)) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(54));
+                if (ui::button(("Edit team pack##" + m.name).c_str(), px(170, 38))) {
+                    const std::string err = write_editor_pack(app.install.wstring(), m.name);
+                    if (err.empty()) open_folder(ed);
+                    std::lock_guard<std::mutex> l(app.mod_m);
+                    app.mod_failed = !err.empty();
+                    app.mod_msg = err.empty() ? m.name + " is open in your browser. Press Update folder there and pick this mod's folder, or save a zip and drop it here."
+                                              : "Could not open the pack: " + err;
+                }
+                ui::gap(8);
             }
         }
         block_bottom.push_back(ImGui::GetCursorScreenPos().y);
@@ -1668,6 +1730,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
             else if (!wcscmp(argv[i], L"--eboot-elf")) app.eboot_elf = fs::absolute(argv[++i]).wstring();
             else if (!wcscmp(argv[i], L"--game")) h_game = argv[++i];
             else if (!wcscmp(argv[i], L"--update")) h_update = argv[++i];
+            else if (!wcscmp(argv[i], L"--edit-pack")) return write_editor_pack(app.install.wstring(), narrow(argv[++i])).empty() ? 0 : 1;   // #379 without a window
             else if (!wcscmp(argv[i], L"--import-mod")) {
                 // what dropping a mod does, without a window; the result line goes to
                 // <install>\logs\mod_import.log, exit code 0 = installed
@@ -1740,6 +1803,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         if (roster) {
             std::string summary;
             const std::string err = apply_roster(app.install.wstring(), &summary);
+            { Ini ini;   // #421
+              ini.load((app.install / "nhl_settings.ini").wstring());
+              if (err.empty() && ini.get("game", "team32", "0") == "1" && roster_lacks_32_teams(app.install.wstring()))
+                  summary += (summary.empty() ? "" : "; ") + std::string("32 teams is on but this roster has no Seattle / Vegas"); }
             std::error_code ec;
             fs::create_directories(app.install / "logs", ec);
             if (FILE* f = _wfopen((app.install / "logs" / "roster.log").c_str(), L"wb")) {

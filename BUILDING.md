@@ -8,7 +8,7 @@ This repository has no game code in it. A build has three stages:
 
 Stage 1 needs nothing from the game to build. Stages 2 and 3 need your EBOOT.
 
-> **Status:** NHL 15 Native was made from the NHL Legacy port. NHL 15's code has its own
+> **Status:** (the steps up to v1.0.x; see "Extra steps since v1.1.0" below) NHL 15 Native was made from the NHL Legacy port. NHL 15's code has its own
 > addresses, so the NHL Legacy hook tables do not apply. NHL 15's hooks are re-applied by
 > their own scripts (`tools/nhl15_hooks.py`, `tools/nhl15_league_hooks.py`,
 > `tools/nhl15_more_leagues_hooks.py`). Unlike NHL Legacy's, this pipeline **has not yet been
@@ -88,9 +88,13 @@ python -I tools\nhl_spu_lift.py
 python -I tools\nhl15_hooks.py
 python -I tools\nhl15_more_leagues_hooks.py
 python -I tools\nhl15_league_hooks.py
+python -I tools\nhl_pack_hooks.py
+python -I tools\nhl_376_hooks.py
 python -I tools\nhl15_hooks.py --check
 python -I tools\nhl15_more_leagues_hooks.py --check
 python -I tools\nhl15_league_hooks.py --check
+python -I tools\nhl_pack_hooks.py --check
+python -I tools\nhl_376_hooks.py --check
 ```
 
 The steps do this:
@@ -137,6 +141,27 @@ These are in the release build but not re-applied by a script. Redo them after a
   are mapped to a team pack's `[league] ice_ads = <0-14>` through `nhl_ice_ads_league`
   (`nhl_hle.cpp`). Without it, pack leagues show no ice ads.
 
+### Extra steps since v1.1.0 (speed)
+
+These run after the steps above, in this order. Each edits the lifted code in place, except the last,
+which writes `nhl/port/recompiled_opt` (the build uses it while the CMake option `NHL_PPU_OPT` is on).
+
+> **Not checked from a clean lift yet.** The release tree got these steps one at a time during
+> development, and some of the `nhl_e4xx.py` scripts also edit runtime files that are already changed
+> in this repository, so they may stop with "not found" there. If you only want a build that is known to
+> work from scratch, use the tag before v1.1.0.
+
+1. SPU: `nhl_spu_opt.py`, `nhl_spu_bss.py`, then `nhl_crowd_hooks.py <repo>`.
+2. PPU: `nhl_blend_guard.py`, `nhl_nocrowd_fix.py`, then the lifted-code parts of `nhl_e407.py`,
+   `nhl_e411.py` and `nhl_e413.py`.
+3. `nhl_ppu_vmx.py` (after everything that matches the lifter's own text), then `nhl_e415.py`.
+4. `nhl_ppu_opt.py`, always last. Run it again after any change to the lifted code, or the change is
+   not in the exe.
+
+What each does is in `docs/notes/LOCAL_PATCHES.md`, #390 to #416. `nhl_e409.py`, `nhl_e409b.py`,
+`nhl_e410.py`, `nhl_e412.py` and `nhl_e414.py` only edited files that are in this repository already;
+they are kept as a record.
+
 ## 3. Compile
 
 ```bat
@@ -144,7 +169,7 @@ tools\devenv.cmd cmake -S nhl\port -B nhl\build -G Ninja ^
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release ^
   "-DPS3RECOMP_DIR=%CD%\ps3recomp\ps3recomp-master" ^
   "-DRECOMP_DIR=%CD%\nhl\port\recompiled" "-DSPU_DIR=%CD%\nhl\port\spu" ^
-  "-DNHL_PGO_USE=%CD%\nhl\pgo\nhl15_363.profdata"
+  "-DNHL_PGO_USE=%CD%\nhl\pgo\n15416.profdata"
 tools\devenv.cmd cmake --build nhl\build -j 4
 ```
 
@@ -195,6 +220,9 @@ For development:
 |---|---|
 | `tools/nhl15_hooks.py` | Re-applies NHL 15's hooks to lifted code (`--check` reports only) |
 | `tools/nhl15_league_hooks.py`, `nhl15_more_leagues_hooks.py` | NHL 15's league / team-pack hooks |
+| `tools/nhl_pack_hooks.py` | Team packs: ice lines, ice ads and playoffs of a pack league |
+| `tools/nhl_376_hooks.py` | Two-Line Pass and scorebug mods |
+| `tools/team_pack_editor.html` | The Team Pack Editor. A release needs it at `tools\team_pack_editor.html`; the launcher opens it from there |
 | `tools/nhl15_t32_patch.py` (+ `nhl15_t32_map.py`, `_dis`, `_align`, `_caves`, `_count`) | Rebuilds Puck Peak's NHL Legacy 32-team patch at NHL 15's addresses |
 | `tools/nhl_ppu_flags.py` | Dead flag-write removal for lifted PPU code |
 | `tools/nhl_spu_lift.py` / `nhl_spu_dual.py` | SPU lift and AVX2 twin generation |
